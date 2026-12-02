@@ -14388,6 +14388,7 @@ function dvRec(r){
   } else { try { o.status = statusOf(r).t; } catch (e) {} }
   if (typeof adrfDv === "function") try { adrfDv(r, o); } catch (e) {}   // 10 Nov 2026: ADR floor / MEGA / wrapper fields (ADR FLOOR script)
   if (typeof zlnDv === "function") try { zlnDv(r, o); } catch (e) {}   // 11 Nov 2026: zoneLine label (ZONE LINE script, display only)
+  if (typeof pwDv === "function") try { pwDv(r, o); } catch (e) {}   // 2 Dec 2026: Pullback Watch fields (PULLBACK WATCH script)
   return o;
 }
 function dvBuild(){
@@ -22235,7 +22236,9 @@ function valRulesVer(){
   const v = typeof boardVerTxt === "function" ? boardVerTxt() : "v?", h = valHash(valRulesState());
   return valLock().unlocked && valToday() <= VALF.until ? `${v}·UNLOCKED-${h}` : `${v}·${h}`;
 }
-FEED_EXT.push({h: ["Rules Version", "Ready Rank"], prep: () => typeof rdyRankMap === "function" ? rdyRankMap() : null, cells: (o, P) => [valRulesVer(), o && P && P.has(o.sym) ? P.get(o.sym) : ""]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
+FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch"],   // 2 Dec 2026: + the five Pullback Watch columns (PULLBACK WATCH script, pwFeedCells) — the same entry, so the tail of the feed travels together
+  prep: () => ({rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null}),
+  cells: (o, P) => [valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
 // grey out the list-changing controls while frozen
 const VALF_SEL = '[data-s="wPreset"],[data-w],[data-s="normADR"],[data-s="bench"],[data-s="groupBy"],[data-s="minGroup"],#adrfFloor,#adrfMega,[data-lptol],#thBy button,#thMin';
 function valGrey(root){
@@ -22865,7 +22868,7 @@ hookOn("panel", "reclaim21", (r, dr) => {
 });
 hookOn("tab", "reclaim21Badge", r21Badges);
 hookOn("watchPage", "reclaim21Badge", r21Badges);
-document.head.insertAdjacentHTML("beforeend", `<style>#r21Box tr[data-sym]{cursor:pointer} .r21t td{vertical-align:top} .r21pl{margin-top:8px;padding:6px 8px;border:1px solid #42a5f5;border-radius:6px} .r21pg{display:grid;grid-template-columns:max-content 1fr;gap:2px 10px;margin-top:4px} .r21pg > span:nth-child(odd){color:var(--muted, #8a8f98)} .flspl .flsl, .sdtrt .flsl{display:block;padding:1px 0} .flsd{display:none} .sdtrt{border-left:2px solid var(--line-strong);padding-left:8px;margin:6px 0;line-height:1.5} .flspl{line-height:1.5} .r21b{display:inline-block;font-size:10px;line-height:1.35;padding:0 5px;border-radius:8px;font-weight:700;white-space:nowrap;vertical-align:1px;border:1px solid #42a5f5;color:#42a5f5;background:transparent;cursor:help}</style>`);
+document.head.insertAdjacentHTML("beforeend", `<style>#r21Box tr[data-sym]{cursor:pointer} .r21t td{vertical-align:top} .r21pl{margin-top:8px;padding:6px 8px;border:1px solid #42a5f5;border-radius:6px} .r21pg{display:grid;grid-template-columns:max-content 1fr;gap:2px 10px;margin-top:4px} .r21pg > span:nth-child(odd){color:var(--muted, #8a8f98)} /* 2 Dec 2026: the one-route-per-row rules (.flsl block / .flsd hidden, 14 Nov trial) are removed — Eugene: "agree, no." The lines run on as before, with their " · " separators. */ .sdtrt{border-left:2px solid var(--line-strong);padding-left:8px;margin:6px 0;line-height:1.5} .flspl{line-height:1.5} .r21b{display:inline-block;font-size:10px;line-height:1.35;padding:0 5px;border-radius:8px;font-weight:700;white-space:nowrap;vertical-align:1px;border:1px solid #42a5f5;color:#42a5f5;background:transparent;cursor:help}</style>`);
 </script>
 <script>
 "use strict";
@@ -22892,7 +22895,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>#r21Box tr[data-sym]{curso
       names the screen cards count: your group filter and the ETF setting), how many different KINDS of screen it is in,
       bullish and bearish kept apart. Kinds = CFX_F below — not the page's own headings, because several screens repeat
       one fact (the buy-zone screens all need the buy zone; the highs screens all fire on a name that has run). A kind
-      counts once however many of its screens hit. "At least 2 / 3 / 4 / 5 kinds" switch, Copy for TradingView (each side),
+      counts once however many of its screens hit. "At least 2 … 8 kinds" switch (6 / 7 / 8 added 2 Dec 2026), Copy for TradingView (each side),
       Download CSV (every name × every screen, 1 / 0, blank = the screen can't run on this file).
       Screens in CFX_F.skip are not a signal either way and are never counted. A screen in neither list is shown as
       "not counted yet" in the card's fold (tools/board-confluence-test.js fails until it is placed).
@@ -22950,7 +22953,9 @@ const CFX_F = {
     {k: "er", n: "Earnings reaction", s: ["ergd"]}],
   skip: ["vwild", "fpN", "fpW"]
 };
-const CFX = {min: (() => { const v = +store.get("adrb.cfxMin", 3); return [2, 3, 4, 5].includes(v) ? v : 3; })(), all: {bull: false, bear: false}, res: null};
+// 2 Dec 2026 — Eugene: "Yes, expand to 6/7/8 screener": the switch offers 2 … 8 kinds (was 2 … 5). Display only; adrb.cfxMin unchanged.
+const CFX_MINS = [2, 3, 4, 5, 6, 7, 8];
+const CFX = {min: (() => { const v = +store.get("adrb.cfxMin", 3); return CFX_MINS.includes(v) ? v : 3; })(), all: {bull: false, bear: false}, res: null};
 const cfxBase = () => (CFG.inclETF ? S.rows : S.stocks).filter(gOK);
 function cfxRun(){
   const base = cfxBase(), on = [], off = [], hit = new Map(), T = new Map(SCREENS.map(sc => [sc.k, sc]));
@@ -22995,7 +23000,7 @@ function cfxDraw(){
   let box = $("cfxBox"); if (!box) { box = document.createElement("div"); box.className = "card"; box.id = "cfxBox"; host.before(box); }
   let R; try { R = CFX.res = cfxRun(); } catch (e) { console.warn("confluence card", e); box.innerHTML = ""; return; }
   box.innerHTML = `<div class="hd"><h2>In several screens</h2><span class="sub">${R.n.toLocaleString()} names on this page · ${R.on.length} of ${SCREENS.length} screens running · counted by kind of screen, not by screen</span>`
-    + `<span class="cfx-ctl"><span class="small dim">At least</span><span class="seg" id="cfxMin">${[2, 3, 4, 5].map(n => `<button data-cfx="min:${n}" class="${CFX.min === n ? "on" : ""}">${n} kinds</button>`).join("")}</span><button class="btn sm" data-cfx="csv" title="Every name that is in at least one screen, with a 1 / 0 column for every screen and the bullish and bearish counts">Download CSV</button></span></div>`
+    + `<span class="cfx-ctl"><span class="small dim">At least</span><span class="seg" id="cfxMin">${CFX_MINS.map(n => `<button data-cfx="min:${n}" class="${CFX.min === n ? "on" : ""}">${n} kinds</button>`).join("")}</span><button class="btn sm" data-cfx="csv" title="Every name that is in at least one screen, with a 1 / 0 column for every screen and the bullish and bearish counts">Download CSV</button></span></div>`
     + `<div class="bd"><div class="note small" style="margin-bottom:8px">Several different things lining up on one name — a research shortlist, <b>not a buy signal</b>. The Entry Check and MAP's lists still decide. A high bullish count often means the stock has already run: names marked <span class="cfx-x">extended</span> are for waiting, not chasing.</div>`
     + `<div class="cfx-cols">${cfxSideHTML(R, "bull")}${cfxSideHTML(R, "bear")}</div>${cfxHowHTML(R)}</div>`;
 }
@@ -23702,6 +23707,405 @@ document.head.insertAdjacentHTML("beforeend", `<style>#secStrip tr[data-sym]{cur
 <script>
 "use strict";
 /* =====================================================================
+   PULLBACK WATCH — LIVE LIST + INDEX TURN + TRACKER (2 Dec 2026) — TRADING LOGIC for a NEW long playbook (its own list,
+   log and tracker; no existing number moves).
+   Rule: Notion Command Reference "RULINGS — 2 Dec 2026 (Pullback Watch live at floor size; Index turn on leveraged ETFs;
+   Setups on one page)". Eugene (chat, 2 Dec 2026): "i dont want pullback watch to be paper, treat it as live. so proposed
+   tickers that surface i can execute if i think the chart makes sense." · "ETFS are a representation of the playbooks,
+   they arent separate per se" · on the index turn: "double bottom. close at the daily range high on that turn." · "my
+   tqqq entry and soxl entry were based off 5min pivots" · "yes".
+   THE RULE AS WRITTEN THERE (judged on the last COMPLETED session — pwT)
+   - Universe: stocks passing Entry Check 1 (with 1b and 1c folded in), 2 and 9 (no earnings inside 5 sessions; an unknown
+     date fails, as on the Entry Check); not Biotech (theme 13 of the group list, else TradingView's industry); no ETFs.
+   - H = the highest high of the last 21 sessions, 2 to 20 sessions old. Strong at H: on that session close > 50 SMA and
+     the RS line (close ÷ SPY close) > its own 50-session average. Depth = (H − the session's low) ÷ H in ADR units
+     (ADR % = 20-session mean of (high − low) ÷ close, the board's formula) between 2.0 and 5.0. The session's low under
+     the daily 21 EMA. Lowest low since H above P = the lowest low of the 40 sessions before H. All true = WATCHING.
+   - TURNING = the session closes above the prior session's high within 3 sessions of the lowest low since H, the name
+     was Watching on this session or the one before (a turn day can open above the 21 EMA — this reading is this
+     section's, flagged to Eugene), and no removal line is hit. The NEXT session is the trigger day.
+   - Removed: a low at or under P, depth over 5.0 ADR, a new 21-session high, 15 sessions since first Watching.
+   - Tag: Leader when the board's stage is 2 (WS_MAIN), else Early turn — a label only.
+   - Rank: liquid leaders first (llDv ≥ $500M), then 63-session change to H minus SPY's, then H closest to the 252-session
+     high, then the margin of the low over P. Top 10 shown, the rest in a fold.
+   - Market switch: washout day = SPY closing 3% or more under its highest close of the prior 10 sessions. ON = a washout
+     day in the last 10 sessions (the 3-session version from the 2 Dec proposal is logged beside it). OFF = watch only.
+     Never a regime call: MAP's Supportive / Mixed / Defensive is not read here and still sets every size step.
+   - Entry and stop (stocks): the Leader Pullback trigger on the trigger day (tbkCalc: from 10:00 ET, the opening range
+     high or a 30-min reversal candle's high; stop = low of day; skipped when the entry is more than 0.6 ADR $ above it).
+   - Index turn (QQQ / SPY / IWM / SOXX → TQQQ / SPXL / TNA / SOXL): with the switch ON, 2 to 10 sessions after the first
+     low (the lowest low of the prior 20 sessions) and after at least one higher close, a session whose low is within 1.5%
+     of that low and which closes in the top quarter of its range = TURNED. Entry day = the next session, from 10:00 ET,
+     the first 5-minute bar closing above the prior bar's high after a pullback, on the leveraged fund, stop = its low of
+     day. The board holds no 5-minute bars: it names the turn, the fund and the rule; the entry is read on the chart.
+   - Size: grade C (0.10% NLV) always, until 30 are scored. Shown as text — this section sizes nothing.
+   TRACKER (pwScore, PURE): one episode per Turning event, logged on closing data. In Live mode on the trigger day the
+   first break on completed 30-min bars (tbkCalc) is stored: entry, stop, bar. Outcome from daily bars: a low at or under
+   the stop on the trigger day or the next 4 sessions = −1R; else out at the 5th session's close; 0.05R cost; "+1R first"
+   = a high at entry + 1R before the stop (same bar = the stop). Live mode off that day = not scored (never assumed).
+   Live mode on and no break = No trigger, 0R. Second entries are not modelled. Index turns are logged, not scored.
+   WHAT IT NEVER CHANGES: every Entry Check result, s61Lists, Ready Rank, Focus A / B, On deck, the Daily Plan, the
+   validation ledger, the Rules Version hash, any existing feed column, snapshot or Board-log field.
+   ON SCREEN: Setups → card #pwBox "Pullback Watch" above 21 Reclaim, after the Entry Check lists and the ETF cards (hook "s61Card"); Board log → card
+   #pwTrackBox with Download CSV (hook "tab"); ticker panel → one block under the Entry Check (hook "panel").
+   FEED (after "Ready Rank", in the same last FEED_EXT entry — one guarded in-place edit there): PW State, PW Tag, PW Rank,
+   PW Depth ADR, PW Switch. Connector: field pw (one
+   guarded call in dvRec). Self-check: pwSelf in SC_X.
+   STORAGE NEW (per viewer, try/catch): adrb.pwLog = {v: 1, d: {turn date: {SYM: [tag, rank, switch10, switch3, depth,
+   ADR $, seen, kind, entry, stop, bar minute ET, trigger date]}}, x: {turn date: {INDEX: [fund, first low, low, close]}}}
+   (250 dates), adrb.pwMore (1 = the fold is open). No override. Test: tools/board-pullback-watch-test.js.
+   ===================================================================== */
+const PW = {hiLen: 21, hiMin: 2, hiMax: 20, dMin: 2.0, dMax: 5.0, pLen: 40, turnN: 3, maxAge: 15, top: 10, llMin: 500e6, rsLen: 63, yrLen: 252,
+  swPct: 3, swLen: 10, swOn: 10, swOn3: 3, cap: 0.6, hold: 5, cost: 0.05, pct: 0.10, key: "adrb.pwLog", moreK: "adrb.pwMore", keep: 250, js: "",
+  idx: [["QQQ", "TQQQ"], ["SPY", "SPXL"], ["IWM", "TNA"], ["SOXX", "SOXL"]], ixNear: 1.5, ixMin: 2, ixMax: 10, ixTop: 0.25, ixLen: 20, c: {key: null, res: null}};
+// ---------- PURE pieces (bars b = {h, l, c, dates, n}; spyC = SPY closes aligned to b's bars, NaN where missing) ----------
+function pwAdrPct(b, t){ if (t < 19) return NaN; let s = 0; for (let k = t - 19; k <= t; k++) { const c = b.c[k], v = (b.h[k] - b.l[k]) / c * 100; if (!(c > 0) || !fin(v)) return NaN; s += v; } return s / 20; }
+function pwSma(a, t, n){ if (t < n - 1) return NaN; let s = 0; for (let k = t - n + 1; k <= t; k++) { if (!fin(a[k])) return NaN; s += a[k]; } return s / n; }
+// one session's reading. e21 = the daily 21 EMA series. → {ok, why, H, iH, age, adr, depth, e21, lowSince, iLow, P, iP, margin, gone}
+function pwAt(b, t, spyC, e21){
+  const o = {ok: false, why: "", gone: ""}; if (!b || !(t >= PW.hiLen - 1) || t >= b.n) { o.why = "not enough bars"; return o; }
+  let H = -Infinity, iH = -1; for (let k = t - PW.hiLen + 1; k <= t; k++) if (fin(b.h[k]) && b.h[k] >= H) { H = b.h[k]; iH = k; }
+  o.H = H; o.iH = iH; o.age = t - iH; o.adr = pwAdrPct(b, t); o.e21 = e21 ? e21[t] : NaN;
+  if (iH < 0 || !fin(o.adr) || !(o.adr > 0)) { o.why = "no ADR"; return o; }
+  o.depth = (H - b.l[t]) / H * 100 / o.adr;
+  let lowSince = Infinity, iLow = -1; for (let k = iH + 1; k <= t; k++) if (fin(b.l[k]) && b.l[k] <= lowSince) { lowSince = b.l[k]; iLow = k; }
+  let P = Infinity, iP = -1; for (let k = Math.max(0, iH - PW.pLen); k < iH; k++) if (fin(b.l[k]) && b.l[k] < P) { P = b.l[k]; iP = k; }
+  o.lowSince = lowSince; o.iLow = iLow; o.P = P; o.iP = iP; o.margin = fin(lowSince) && fin(P) ? (lowSince - P) / (o.adr / 100 * b.c[t]) : NaN;
+  if (o.age < 1) { o.gone = "new 21-session high"; o.why = o.gone; return o; }
+  if (iH - PW.pLen < 0 || !fin(P)) { o.why = "not enough bars before the high"; return o; }
+  if (fin(lowSince) && lowSince <= P) { o.gone = "low at or under the prior swing low"; o.why = o.gone; return o; }
+  if (o.depth > PW.dMax) { o.gone = `more than ${PW.dMax} ADR off the high`; o.why = o.gone; return o; }
+  if (o.age < PW.hiMin || o.age > PW.hiMax) { o.why = "high not 2 to 20 sessions old"; return o; }
+  const s50 = pwSma(b.c, iH, 50); if (!fin(s50) || !(b.c[iH] > s50)) { o.why = "not above its 50 SMA at the high"; return o; }
+  if (!spyC) { o.why = "no SPY bars"; return o; }
+  let rs = 0, ok = true; for (let k = iH - 49; k <= iH; k++) { const v = k >= 0 ? b.c[k] / spyC[k] : NaN; if (!fin(v)) { ok = false; break; } rs += v; }
+  if (!ok || !(b.c[iH] / spyC[iH] > rs / 50)) { o.why = "relative strength not above its average at the high"; return o; }
+  if (!(o.depth >= PW.dMin)) { o.why = `less than ${PW.dMin} ADR off the high`; return o; }
+  if (!fin(o.e21) || !(b.l[t] < o.e21)) { o.why = "low not under the daily 21 EMA"; return o; }
+  o.ok = true; return o;
+}
+// the state on session T. → null (not enough bars) | {st: "" | "Watching" | "Turning", w (pwAt at T), first, since, why}
+function pwScan(b, T, spyC){
+  if (!b || !(T >= 60) || T >= b.n) return null;
+  const e21 = PZ.ema(b.c, 21), w = pwAt(b, T, spyC, e21), out = {st: "", w, first: -1, since: null, why: w.why};
+  const same = t => { const q = pwAt(b, t, spyC, e21); return q.ok && q.iH === w.iH; };
+  if (w.gone || w.iH < 0) return out;
+  let first = -1; for (let t = w.iH + PW.hiMin; t <= T; t++) if (same(t)) { first = t; break; }
+  out.first = first; out.since = first >= 0 ? T - first : null;
+  if (first < 0) return out;
+  if (T - first > PW.maxAge) { out.why = `${PW.maxAge} sessions since first Watching`; return out; }
+  const watched = w.ok || (T - 1 >= first && same(T - 1));
+  const turn = watched && T >= 1 && b.c[T] > b.h[T - 1] && w.iLow >= 0 && T - w.iLow <= PW.turnN && w.age >= PW.hiMin && w.age <= PW.hiMax;
+  out.st = turn ? "Turning" : w.ok ? "Watching" : ""; if (out.st) out.why = "";
+  return out;
+}
+// the market switch on SPY session T. → null | {on, on3, dist (% from the highest close of the prior 10), ago (sessions since the last washout day, or null), to}
+function pwSwitch(spy, T){
+  if (!spy || !(T >= PW.swLen) || T >= spy.n) return null;
+  const hi = t => { let m = -Infinity; for (let k = t - PW.swLen; k < t; k++) if (fin(spy.c[k]) && spy.c[k] > m) m = spy.c[k]; return m; };
+  let ago = null; for (let t = T; t > T - PW.swOn && t >= PW.swLen; t--) { const m = hi(t); if (fin(m) && spy.c[t] <= m * (1 - PW.swPct / 100)) { ago = T - t; break; } }
+  return {on: ago != null, on3: ago != null && ago < PW.swOn3, dist: (spy.c[T] / hi(T) - 1) * 100, ago, to: spy.dates[T]};
+}
+// an index on session T (its own bars). → null | {st: "" | "Retest watch" | "Turned", L1, iL1, gap, near, top, zoneHi}
+function pwIndexAt(b, T, swOn){
+  if (!b || !(T >= PW.ixLen + 1) || T >= b.n) return null;
+  let L1 = Infinity, iL1 = -1; for (let k = T - PW.ixLen; k < T; k++) if (fin(b.l[k]) && b.l[k] <= L1) { L1 = b.l[k]; iL1 = k; }
+  if (iL1 < 0) return null;
+  const gap = T - iL1; let bounce = false; for (let k = iL1 + 1; k < T; k++) if (b.c[k] > b.c[k - 1]) { bounce = true; break; }
+  const rng = b.h[T] - b.l[T], top = rng > 0 ? (b.c[T] - b.l[T]) / rng : 0, near = Math.abs(b.l[T] - L1) / L1 * 100;
+  const o = {st: "", L1, iL1, gap, near, top, bounce, zoneHi: L1 * (1 + PW.ixNear / 100), zoneLo: L1 * (1 - PW.ixNear / 100)};
+  if (!swOn || !bounce || gap > PW.ixMax) return o;
+  if (gap >= PW.ixMin && near <= PW.ixNear && top >= 1 - PW.ixTop) o.st = "Turned"; else o.st = "Retest watch";
+  return o;
+}
+// an episode's outcome from daily bars. ep = {kind, entry, stop, trig}. → {k, r, n, hit1, date}
+function pwScore(b, ep){
+  if (ep.kind === "none") return {k: "notrig", r: 0, n: 0, hit1: false, date: ep.trig || null};
+  if (ep.kind === "skip") return {k: "skip", r: null, n: 0, hit1: false, date: ep.trig || null};
+  if (ep.kind !== "or" && ep.kind !== "rev" && ep.kind !== "both") return {k: ep.kind === "off" ? "off" : "wait", r: null, n: 0, hit1: false, date: null};
+  const R1 = ep.entry - ep.stop, i0 = b ? b.dates.lastIndexOf(ep.trig) : -1; if (!(R1 > 0) || i0 < 0) return {k: "nobars", r: null, n: 0, hit1: false, date: null};
+  let hit1 = false; const end = i0 + PW.hold - 1;
+  for (let t = i0; t <= end && t < b.n; t++) { if (b.l[t] <= ep.stop) return {k: "stop", r: -1 - PW.cost, n: t - i0 + 1, hit1, date: b.dates[t]}; if (b.h[t] >= ep.entry + R1) hit1 = true; }
+  if (end < b.n) return {k: "time", r: (b.c[end] - ep.entry) / R1 - PW.cost, n: PW.hold, hit1, date: b.dates[end]};
+  const last = b.n - 1; return {k: "open", r: (b.c[last] - ep.entry) / R1 - PW.cost, n: last - i0 + 1, hit1, date: b.dates[last]};
+}
+// ---------- the board's own data ----------
+function pwLiveDate(){ try { return typeof LV !== "undefined" && LV.cfg && LV.cfg.on && LV.frame && (LV.frame.phase === "rth" || LV.frame.phase === "pm") ? LV.frame.date : null; } catch (e) { return null; } }
+function pwT(b){ if (!b || !b.n) return -1; let T = b.n - 1; const ld = pwLiveDate(); if (ld && b.dates[T] >= ld) T--; return T; }
+function pwSpyAlign(b, spy){ const m = PW.c.spyMap; if (!spy || !m) return null; const a = new Float64Array(b.n); for (let k = 0; k < b.n; k++) { const v = m.get(b.dates[k]); a[k] = v == null ? NaN : v; } return a; }
+const pwBio = r => { try { return typeof dsgOf === "function" && dsgOf(r.sym) ? dsThemeOf(r.sym) === 13 : /^biotechnology$/i.test(String(r.industry || "").trim()); } catch (e) { return false; } };
+function pwNear(b, T, lo){
+  const e21 = PZ.ema(b.c, 21)[T], s50 = pwSma(b.c, T, 50), wk = []; for (let k = T; k >= 0 && wk.length < 10; k--) { const d = new Date(b.dates[k] + "T00:00:00Z"), nx = k < T ? new Date(b.dates[k + 1] + "T00:00:00Z") : null; if (k === T || nx.getUTCDay() < d.getUTCDay() || nx - d > 6 * 864e5) wk.push(b.c[k]); }
+  const w10 = wk.length === 10 ? wk.reduce((a, v) => a + v, 0) / 10 : NaN;
+  return [["21 EMA", e21], ["50 SMA", s50], ["10-week", w10]].filter(x => fin(x[1])).sort((a, z) => Math.abs(lo - a[1]) - Math.abs(lo - z[1]))[0] || null;
+}
+function pwRun(){
+  if (!S.snap || !S.has || !S.has.hist || !HIST.nD) return null;
+  const key = (typeof dssKey === "function" ? dssKey() : "") + "|" + S.snap.asOf + "|" + S.rows.length + "|" + (pwLiveDate() || "") + "|" + (typeof adrfKey === "function" ? adrfKey() : "") + "|" + JSON.stringify(store.get("adrb.s61Bmo", []));
+  if (PW.c.key === key && PW.c.res) return PW.c.res;
+  const spy = HIST.idx && HIST.idx.has("SPY") ? dssBars("SPY") : null, sT = pwT(spy);
+  PW.c.spyMap = spy ? new Map(spy.dates.map((d, i) => [d, spy.c[i]])) : null;
+  const sw = spy ? pwSwitch(spy, sT) : null, rows = [], by = new Map();
+  for (const r of S.rows) {
+    if (r.etf) continue; let s = null; try { s = s61Of(r); } catch (e) { s = null; } if (!s || !s.ck) continue;
+    if (s.ck[1].ok !== true || s.ck[2].ok !== true || s.ck[9].ok !== true || pwBio(r)) continue;
+    let b = null; try { b = dssBars(r.sym); } catch (e) { b = null; } const T = pwT(b); if (!b || T < 60) continue;
+    const spyC = pwSpyAlign(b, spy), q = pwScan(b, T, spyC); if (!q || !q.st) continue;
+    const w = q.w, iH = w.iH, ll = (() => { try { const v = llDv(r.sym); return v && fin(v.dv) ? v.dv : NaN; } catch (e) { return NaN; } })();
+    const rsH = iH >= PW.rsLen && spyC && fin(spyC[iH]) && fin(spyC[iH - PW.rsLen]) ? (b.c[iH] / b.c[iH - PW.rsLen] - 1) * 100 - (spyC[iH] / spyC[iH - PW.rsLen] - 1) * 100 : NaN;
+    let hy = -Infinity; for (let k = Math.max(0, iH - PW.yrLen + 1); k <= iH; k++) if (fin(b.h[k]) && b.h[k] > hy) hy = b.h[k];
+    const near = pwNear(b, T, b.l[T]), main = s.stage ? WS_MAIN[s.stage.lab] : null;
+    const o = {r, sym: r.sym, st: q.st, tag: main === "2" ? "Leader" : "Early turn", depth: w.depth, age: w.age, H: w.H, hDate: b.dates[iH], low: w.lowSince, lowDate: w.iLow >= 0 ? b.dates[w.iLow] : null, P: w.P, pDate: w.iP >= 0 ? b.dates[w.iP] : null,
+      margin: w.margin, adr: w.adr, adrD: w.adr / 100 * b.c[T], e21: w.e21, since: q.since, ll: fin(ll) && ll >= PW.llMin, dv: ll, rsH, prox: fin(hy) && hy > 0 ? w.H / hy : NaN, near: near ? near[0] : "", to: b.dates[T], close: b.c[T]};
+    rows.push(o);
+  }
+  const nz = v => fin(v) ? v : -Infinity;
+  rows.sort((a, z) => (z.ll - a.ll) || (nz(z.rsH) - nz(a.rsH)) || (nz(z.prox) - nz(a.prox)) || (nz(z.margin) - nz(a.margin)) || (a.sym < z.sym ? -1 : 1));
+  rows.forEach((o, i) => { o.rank = i + 1; o.why = `${o.ll ? "liquid leader · " : ""}${fin(o.rsH) ? sg(o.rsH, 0) + "% vs SPY into the high" : "strength unknown"}`; by.set(o.sym, o); });
+  const idx = PW.idx.map(([sym, fund]) => { let b = null; try { b = HIST.idx && HIST.idx.has(sym) ? dssBars(sym) : null; } catch (e) { b = null; } const T = pwT(b), q = b ? pwIndexAt(b, T, !!(sw && sw.on)) : null;
+    return {sym, fund, q, to: b && T >= 0 ? b.dates[T] : null, low: b && T >= 0 ? b.l[T] : NaN, close: b && T >= 0 ? b.c[T] : NaN, l1Date: q && b ? b.dates[q.iL1] : null}; });
+  const res = {sw, rows, by, idx, to: spy && sT >= 0 ? spy.dates[sT] : null};
+  PW.c.key = key; PW.c.res = res; return res;
+}
+// ---------- the log ----------
+function pwLogGet(){ let o = null; try { o = store.get(PW.key, null); } catch (e) {} if (!o || typeof o !== "object" || !o.d || typeof o.d !== "object") o = {v: 1, d: {}, x: {}}; if (!o.x || typeof o.x !== "object") o.x = {}; return o; }
+function pwLogSet(o){ const cut = m => Object.fromEntries(Object.keys(m).sort().slice(-PW.keep).map(k => [k, m[k]])), v = {v: 1, d: cut(o.d), x: cut(o.x)}, js = JSON.stringify(v); if (js === PW.js) return; PW.js = js; try { store.set(PW.key, v); } catch (e) { console.warn("pullback watch log", e); } }
+function pwRecord(){
+  const R = pwRun(); if (!R) return; const log = pwLogGet(); let ch = false;
+  // 1 · turn events, on closing data only (never from a session still trading)
+  const closing = typeof fpDataDate === "function" ? fpDataDate() : null;
+  if (closing || pwLiveDate()) {
+    for (const o of R.rows) { if (o.st !== "Turning") continue; const day = log.d[o.to] || (log.d[o.to] = {}); if (day[o.sym]) continue;
+      day[o.sym] = [o.tag, o.rank, R.sw && R.sw.on ? 1 : 0, R.sw && R.sw.on3 ? 1 : 0, +o.depth.toFixed(2), +o.adrD.toFixed(4), 0, "", null, null, null, null]; ch = true; }
+    for (const x of R.idx) { if (!x.q || x.q.st !== "Turned" || !x.to) continue; const day = log.x[x.to] || (log.x[x.to] = {}); if (day[x.sym]) continue; day[x.sym] = [x.fund, +x.q.L1.toFixed(4), +x.low.toFixed(4), +x.close.toFixed(4)]; ch = true; }
+  }
+  // 2 · the trigger day, Live mode only: the first break on completed 30-min bars
+  try {
+    if (typeof LV !== "undefined" && LV.cfg && LV.cfg.on && LV.frame && LV.frame.phase === "rth" && LV.frame.dataMs) { const F = LV.frame, days = Object.keys(log.d).sort(), last = days.filter(d => d < F.date).pop();
+      if (last) for (const [sym, a] of Object.entries(log.d[last])) { if (a[11] && a[11] !== F.date) continue; const T = LV.today && LV.today.get(sym); if (!T || T.d !== F.date || !T.bars) continue;
+        const q = tbkCalc(T.bars, F.dataMs, 1); if (!q) continue; let kind = "none", en = null, stp = null, bm = null;
+        if (q.brk) { const far = fin(a[5]) && a[5] > 0 && q.brk.entry - q.brk.stop > PW.cap * a[5] + 1e-9; kind = far ? "skip" : q.brk.kind; en = +q.brk.entry.toFixed(4); stp = +q.brk.stop.toFixed(4); bm = etMin(q.brk.t); }
+        if (a[6] !== 1 || a[7] !== kind || a[8] !== en || a[9] !== stp || a[11] !== F.date) { a[6] = 1; a[7] = kind; a[8] = en; a[9] = stp; a[10] = bm; a[11] = F.date; ch = true; } } }
+  } catch (e) { console.warn("pullback watch trigger", e); }
+  if (ch) pwLogSet(log);
+}
+function pwEpisodes(barsOf){
+  const log = pwLogGet(), eps = [];
+  for (const d of Object.keys(log.d).sort()) for (const [sym, a] of Object.entries(log.d[d])) {
+    const b = barsOf(sym), i0 = b ? b.dates.lastIndexOf(d) : -1, later = b && i0 >= 0 && b.n - 1 > i0;
+    const kind = a[6] === 1 ? a[7] || "none" : later && !(pwLiveDate() && b.n - 1 === i0 + 1) ? "off" : "wait";
+    const ep = {sym, d, tag: a[0], rank: a[1], sw: a[2] === 1, sw3: a[3] === 1, depth: a[4], adrD: a[5], kind, entry: a[8], stop: a[9], bm: a[10], trig: a[11]};
+    ep.res = pwScore(b, ep); ep.last = b && b.n ? b.c[b.n - 1] : NaN; eps.push(ep);
+  }
+  return eps;
+}
+function pwTally(eps){
+  const T = L => { const tr = L.filter(e => e.res.k === "stop" || e.res.k === "time"), R = L.filter(e => fin(e.res.r) && e.res.k !== "open");
+    return {n: L.length, trades: tr.length, hit1: tr.filter(e => e.res.hit1).length, stopped: tr.filter(e => e.res.k === "stop").length, notrig: L.filter(e => e.res.k === "notrig").length, skip: L.filter(e => e.res.k === "skip").length, off: L.filter(e => e.res.k === "off").length,
+      open: L.filter(e => e.res.k === "open" || e.res.k === "wait").length, avgR: R.length ? R.reduce((a, e) => a + e.res.r, 0) / R.length : null, hit: tr.length ? tr.filter(e => e.res.hit1).length / tr.length : null}; };
+  return {all: T(eps), on: T(eps.filter(e => e.sw)), off: T(eps.filter(e => !e.sw)), on3: T(eps.filter(e => e.sw3)), leader: T(eps.filter(e => e.tag === "Leader")), early: T(eps.filter(e => e.tag !== "Leader"))};
+}
+// ---------- the cards ----------
+const PW_RES = {stop: ["Stopped", "bad"], time: ["Out at the 5th close", "go"], open: ["Open", "wait"], notrig: ["No trigger", "wait"], skip: ["Skipped — too far above the low", "wait"], off: ["Not scored — Live mode was off", "wait"], wait: ["Trigger day pending", "wait"], nobars: ["No bars", "wait"]};
+const pwMore = () => { let v = null; try { v = store.get(PW.moreK, null); } catch (e) {} return v === 1 || v === "1"; };
+const pwFund = sym => { try { const w = typeof adrfWrapOf === "function" ? adrfWrapOf(sym) : null; return w && w.wrap ? w.wrap : ""; } catch (e) { return ""; } };
+function pwSwTxt(sw){
+  if (!sw) return `<span class="neg">Market switch unknown</span> — no stored SPY bars`;
+  const d = `SPY ${sg(sw.dist, 1)}% from its 10-session high close (to ${esc(sw.to)})`;
+  return sw.on ? `<span class="pill go">Market switch ON</span> ${d} · last washout day ${sw.ago === 0 ? "that session" : sw.ago + " session" + (sw.ago === 1 ? "" : "s") + " earlier"} — Turning names are tradeable at the smallest size`
+    : `<span class="pill wait">Market calm — watch only</span> ${d} · no close 3% or more under it in the last ${PW.swOn} sessions — names are listed, not tradeable`;
+}
+function pwTrigTxt(o){
+  let live = ""; try { const q = typeof tbkOf === "function" ? tbkOf(o.sym) : null; if (q && q.long) { const L = q.long, far = L.brk && L.brk.entry - L.brk.stop > PW.cap * o.adrD; live = `${tbkLvTxt(L)} — ${tbkBrkTxt(L)}${far ? ` · <b class="neg">more than ${PW.cap} ADR above the low: skip</b>` : ""}`; } } catch (e) {}
+  return live || `Trigger day is the next session · skip if the entry is more than $${p2(PW.cap * o.adrD)} (${PW.cap} ADR) above the day's low`;
+}
+function pwCardHTML(){
+  const hd = `<div class="hd"><h2>Pullback Watch</h2><span class="sub">live · smallest size, ${PW.pct.toFixed(2)}% NLV always · strong stocks under their daily 21 EMA that still hold the prior swing low</span></div>`;
+  if (!pbHH()) return hd + `<div class="bd"><div class="empty">Needs the stored price history.</div></div>`;
+  const R = pwRun(); if (!R) return hd + `<div class="bd"><div class="empty">Load the files first.</div></div>`;
+  const on = !!(R.sw && R.sw.on);
+  const ix = R.idx.filter(x => x.q).map(x => { const q = x.q, st = q.st === "Turned" ? `<span class="pill go">Turned</span>` : q.st === "Retest watch" ? `<span class="pill wait">Watching for a retest</span>` : `<span class="dim">—</span>`;
+    const txt = q.st === "Turned" ? `Low ${p2(x.low)} held within ${q.near.toFixed(1)}% of the ${esc(x.l1Date)} low ${p2(q.L1)} and closed in the top ${Math.round((1 - q.top) * 100) || 1}% of the day. <b>Next session, from 10:00 ET on ${esc(x.fund)}:</b> after a pullback, the first 5-minute bar that closes above the prior bar's high — buy over its high, stop = ${esc(x.fund)}'s low of day. Read on the chart.`
+      : q.st === "Retest watch" ? `First low ${p2(q.L1)} on ${esc(x.l1Date)}, ${q.gap} session${q.gap === 1 ? "" : "s"} ago. A turn day = a low between ${p2(q.zoneLo)} and ${p2(q.zoneHi)} with a close in the top quarter of the day's range${q.gap < PW.ixMin ? ` (from session ${PW.ixMin})` : ""}.`
+      : on ? "No first low and bounce in place." : "Switch is off.";
+    return `<tr data-sym="${esc(x.sym)}"><td class="l sym">${esc(x.sym)}</td><td class="l"><b class="sym" data-sym="${esc(x.fund)}">${esc(x.fund)}</b></td><td class="l">${st}</td><td class="l small">${txt}</td></tr>`; }).join("");
+  const ixT = ix ? `<div class="small" style="margin:8px 0 4px"><b>Index turn</b> <span class="dim">· traded through the leveraged fund · a double bottom that closes at the top of its range</span></div><div class="tscroll" style="max-height:none"><table class="mini pwt"><thead><tr><th class="l">Index</th><th class="l">Fund</th><th class="l">State</th><th class="l">What to look for</th></tr></thead><tbody>${ix}</tbody></table></div>` : "";
+  const row = o => { const f = pwFund(o.sym);
+    return `<tr data-sym="${esc(o.sym)}"><td>${o.rank}</td><td class="l sym">${esc(o.sym)}</td><td class="l"><span class="pill ${o.st === "Turning" ? "go" : "wait"}">${o.st}</span></td><td class="l small">${o.tag}</td><td>${o.depth.toFixed(1)}</td><td>${o.age}</td><td class="l small">${esc(o.near || "—")}</td>
+      <td title="Lowest low since the high ${p2(o.low)}${o.lowDate ? " on " + esc(o.lowDate) : ""}">${fin(o.margin) ? o.margin.toFixed(1) : "—"}</td><td title="A low at or under this takes the name off the list"><b>${p2(o.P)}</b>${o.pDate ? ` <span class="small dim">${esc(o.pDate)}</span>` : ""}</td><td class="l small">${esc(o.why)}</td><td class="l small">${f ? `<span data-sym="${esc(f)}">${esc(f)}</span>` : "—"}</td></tr>`
+      + (o.st === "Turning" ? `<tr class="pwnx"><td></td><td colspan="10" class="l small">${on ? "<b>Next:</b> " + pwTrigTxt(o) : "<b>Watch only</b> — the market switch is off. Logged, not tradeable."}</td></tr>` : ""); };
+  const th = `<thead><tr><th>#</th><th class="l">Ticker</th><th class="l">State</th><th class="l">Tag</th><th title="How far the session's low is under the 21-session high, in ADR">Off high, ADR</th><th title="Sessions since the 21-session high">Since high</th><th class="l" title="Which line the session's low is nearest">Low nearest</th><th title="How far the lowest low since the high is above the prior swing low, in ADR">Over swing low, ADR</th><th>Swing low (out below)</th><th class="l">Why this rank</th><th class="l" title="A liquid leveraged fund on this stock, where the wrapper map has one">Fund</th></tr></thead>`;
+  const top = R.rows.slice(0, PW.top), rest = R.rows.slice(PW.top), nT = R.rows.filter(o => o.st === "Turning").length;
+  const tbl = top.length ? `<div class="tscroll" style="max-height:none"><table class="mini pwt">${th}<tbody>${top.map(row).join("")}</tbody></table></div>` : `<div class="empty" style="padding:4px 0"><b>Nothing on Pullback Watch.</b> No strong stock is 2 to 5 ADR off its high under its daily 21 EMA and above its prior swing low.</div>`;
+  const fold = rest.length ? `<details class="pwf" id="pwFold" style="margin-top:6px"${pwMore() ? " open" : ""}><summary>More (${rest.length})</summary><div class="tscroll" style="max-height:none"><table class="mini pwt">${th}<tbody>${rest.map(row).join("")}</tbody></table></div></details>` : "";
+  const foot = `<div class="small dim" style="margin-top:6px">${R.rows.length} name${R.rows.length === 1 ? "" : "s"} · ${nT} Turning · judged on the ${esc(R.to || "last")} close · a name leaves on a low at or under its swing low, more than ${PW.dMax} ADR off the high, a new 21-session high, or ${PW.maxAge} sessions on the list. Untested on the whole universe — the tracker in the Board log is the evidence.</div>`;
+  return hd + `<div class="bd"><div class="small" style="margin-bottom:6px">${pwSwTxt(R.sw)}</div>${ixT}<div class="small" style="margin:10px 0 4px"><b>Stocks</b> <span class="dim">· Turning = closed above the prior day's high within ${PW.turnN} sessions of the low · buy a Turning name the next session only: from 10:00 ET, buy stop over the opening range high or a 30-min reversal candle's high, stop = low of day</span></div>${tbl}${fold}${foot}</div>`;
+}
+function pwTrackHTML(){
+  const hd = `<div class="hd"><h2>Pullback Watch tracker</h2><span class="sub">one line per Turning name · the trigger-day break in Live mode · stop at the day's low · out at the 5th close · ${PW.cost}R cost</span><span class="spacer"></span><button class="btn sm" id="pwCsv">Download CSV</button></div>`;
+  let eps = []; try { eps = pwEpisodes(s => { try { return dssBars(s); } catch (e) { return null; } }); } catch (e) { console.warn("pullback watch tracker", e); }
+  const log = pwLogGet(), ixN = Object.values(log.x).reduce((a, d) => a + Object.keys(d).length, 0);
+  const ixL = ixN ? `<div class="small" style="margin-bottom:6px"><b>Index turns logged:</b> ${Object.keys(log.x).sort().reverse().slice(0, 6).map(d => `${esc(d)} ${Object.entries(log.x[d]).map(([s, a]) => `${esc(s)} → ${esc(a[0])}`).join(", ")}`).join(" · ")} <span class="dim">(not scored — the entry is a 5-minute read on the chart)</span></div>` : "";
+  if (!eps.length) return hd + `<div class="bd">${ixL}<div class="empty">Nothing tracked yet. A name is logged the day it turns; its trigger is read the next session while Live mode is on.</div></div>`;
+  const T = pwTally(eps), ln = (nm, x) => `<tr><td class="l">${nm}</td><td>${x.n}</td><td>${x.trades}</td><td>${x.hit == null ? "—" : Math.round(x.hit * 100) + "%"}</td><td>${x.stopped}</td><td>${x.avgR == null ? "—" : sg(x.avgR, 2) + "R"}</td><td>${x.notrig}</td><td>${x.skip}</td><td>${x.off}</td><td>${x.open}</td></tr>`;
+  const sum = `<div class="tscroll" style="max-height:none;margin-bottom:8px"><table class="mini"><thead><tr><th class="l">Split</th><th>Turned</th><th>Trades</th><th title="Reached entry + 1R before the stop">+1R first</th><th>Stopped</th><th title="Average over closed trades and no-trigger days (0R), after cost">Average</th><th>No trigger</th><th>Skipped</th><th title="Live mode was off on the trigger day — nothing assumed">Not scored</th><th>Open</th></tr></thead><tbody>
+    ${ln("All", T.all)}${ln("Market switch on", T.on)}${ln("Market switch off", T.off)}${ln("Switch on, 3-session version", T.on3)}${ln("Leader", T.leader)}${ln("Early turn", T.early)}</tbody></table></div>`;
+  const rows = eps.slice().reverse().map(e => { const [nm, cls] = PW_RES[e.res.k] || [e.res.k, "wait"];
+    return `<tr data-sym="${esc(e.sym)}"><td class="l">${esc(e.d)}</td><td class="l sym">${esc(e.sym)}</td><td class="l small">${esc(e.tag)}</td><td>${e.rank}</td><td class="l small">${e.sw ? "on" : "off"}</td><td>${p2(e.entry)}</td><td>${p2(e.stop)}</td><td class="l small">${e.bm != null ? hhmm(e.bm) + " ET" : ""}</td><td class="l"><span class="pill ${cls}">${nm}</span>${e.res.date && (e.res.k === "stop" || e.res.k === "time") ? ` <span class="small dim">${esc(e.res.date)}</span>` : ""}</td><td class="${fin(e.res.r) ? (e.res.r > 0 ? "pos" : e.res.r < 0 ? "neg" : "") : ""}">${fin(e.res.r) ? sg(e.res.r, 2) + "R" : "—"}</td><td>${e.res.hit1 ? "yes" : ""}</td></tr>`; }).join("");
+  return hd + `<div class="bd">${ixL}${sum}<div class="tscroll" style="max-height:420px"><table class="mini"><thead><tr><th class="l">Turned</th><th class="l">Ticker</th><th class="l">Tag</th><th>Rank</th><th class="l">Switch</th><th>Entry</th><th>Stop</th><th class="l">Trigger bar</th><th class="l">Result</th><th>R</th><th>+1R first</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="small dim" style="margin-top:6px">Review after 30 scored switch-on trades: an average under +0.10R or fewer than 40% reaching +1R first retires the playbook (Eugene, 2 Dec 2026). Second entries in a session are not modelled.</div></div>`;
+}
+const PW_CSV_H = ["turned", "ticker", "tag", "rank", "switch_on", "switch_on_3_session", "depth_adr", "adr_usd", "trigger_date", "trigger_kind", "trigger_bar_et", "entry", "stop", "result", "result_date", "sessions", "r", "reached_1r_first", "last_close"];
+function pwCsvText(){ const q = v => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }, n4 = v => fin(v) ? +(+v).toFixed(4) : "";
+  const eps = pwEpisodes(s => { try { return dssBars(s); } catch (e) { return null; } });
+  return [PW_CSV_H.join(","), ...eps.map(e => [e.d, e.sym, e.tag, e.rank, e.sw ? 1 : 0, e.sw3 ? 1 : 0, n4(e.depth), n4(e.adrD), e.trig || "", e.kind, e.bm != null ? hhmm(e.bm) : "", n4(e.entry), n4(e.stop), (PW_RES[e.res.k] || [e.res.k])[0], e.res.date || "", e.res.n || 0, n4(e.res.r), e.res.hit1 ? 1 : 0, n4(e.last)].map(q).join(","))].join("\n") + "\n"; }
+function pwPaint(){
+  const tab = $("tab-plan"), ref = $("s61Box"); if (!tab || !ref || !S.snap) return;
+  let box = $("pwBox"); if (!box) { tab.insertAdjacentHTML("beforeend", `<div class="card g1" id="pwBox"></div>`); box = $("pwBox"); }
+  // after the cards that follow the Entry Check lists (ETF setups, inverse ETFs keep their places), on top of the bottom
+  // group: right above 21 Reclaim (else the validation card, else the trigger shadow log, else last)
+  const nx = [$("r21Box"), $("valBox"), $("tsdBox")].find(e => e && e.parentElement === tab); if (nx) { if (box.nextElementSibling !== nx) tab.insertBefore(box, nx); } else if (box !== tab.lastElementChild) tab.appendChild(box);
+  try { box.innerHTML = pwCardHTML(); } catch (e) { console.error("pullback watch", e); box.innerHTML = `<div class="hd"><h2>Pullback Watch</h2></div><div class="bd"><div class="empty">Couldn't be drawn (error logged).</div></div>`; }
+}
+function pwTrackPaint(){
+  const tab = $("tab-journal"); if (!tab || !S.snap) return;
+  let box = $("pwTrackBox"); if (!box) { tab.insertAdjacentHTML("beforeend", `<div class="card g1" id="pwTrackBox"></div>`); box = $("pwTrackBox"); }
+  try { box.innerHTML = pwTrackHTML(); } catch (e) { console.error("pullback watch tracker", e); box.innerHTML = `<div class="bd"><div class="empty">Couldn't be drawn (error logged).</div></div>`; }
+}
+hookOn("s61Card", "pullbackWatch", () => { try { pwRecord(); } catch (e) { console.warn("pullback watch log", e); } pwPaint(); });
+hookOn("tab", "pullbackWatch", t => { if (!S.snap) return; if (t === "journal") { try { pwRecord(); } catch (e) { console.warn("pullback watch log", e); } pwTrackPaint(); } });
+hookOn("all", "pullbackWatch", ph => { if (ph !== "after" || !S.snap) return; try { pwRecord(); } catch (e) { console.warn("pullback watch log", e); } if (S.ui && S.ui.tab === "journal") pwTrackPaint(); });
+function pwPanelHTML(r){
+  if (!r || r.etf) return ""; const R = pwRun(), o = R ? R.by.get(r.sym) : null; if (!o) return "";
+  const on = !!(R.sw && R.sw.on);
+  return `<div class="pwpl small"><div><b>Pullback Watch: ${o.st}</b> <span class="dim">· ${o.tag} · ${PW.pct.toFixed(2)}% NLV always · rank ${o.rank}</span></div>
+    <div>${o.depth.toFixed(1)} ADR off the ${esc(o.hDate)} high ${p2(o.H)} · low ${p2(o.low)} above the ${o.pDate ? esc(o.pDate) + " " : ""}swing low <b>${p2(o.P)}</b> (out at or under it)${o.near ? ` · nearest the ${esc(o.near)}` : ""}</div>
+    ${o.st === "Turning" ? `<div>${on ? pwTrigTxt(o) : "Market switch is off — watch only, not tradeable."}</div>` : `<div class="dim">Turning = a close above the prior day's high within ${PW.turnN} sessions of the low. ${on ? "" : "Market switch is off — watch only."}</div>`}</div>`;
+}
+hookOn("panel", "pullbackWatch", (r, dr) => {
+  if (!r || !dr) return; const box = dr.querySelector(".s61p"); if (!box || box.querySelector(".pwpl")) return;
+  let h = ""; try { h = pwPanelHTML(r); } catch (e) { console.warn("pullback watch panel", e); } if (h) box.insertAdjacentHTML("beforeend", h);
+});
+document.addEventListener("click", e => { const t = e.target && e.target.closest ? e.target : null; if (!t) return;
+  if (t.closest("#pwCsv")) { try { download(`deep-space-pullback-watch-${typeof valToday === "function" ? valToday() : new Date().toISOString().slice(0, 10)}.csv`, pwCsvText(), "text/csv"); } catch (er) { toast("Couldn't build the Pullback Watch CSV"); } } });
+document.addEventListener("toggle", e => { if (e.target && e.target.id === "pwFold") { try { store.set(PW.moreK, e.target.open ? 1 : 0); } catch (er) {} } }, true);
+document.head.insertAdjacentHTML("beforeend", `<style>
+table.pwt td{white-space:nowrap} table.pwt td.small{white-space:normal} tr.pwnx td{border-top:0;padding-top:0;color:var(--mut,inherit)}
+.pwpl{margin-top:8px;padding-top:6px;border-top:1px solid var(--line,#8884)} .pwpl > div{margin:2px 0}
+</style>`);
+// ---------- feed (after the last column) + connector ----------
+const PW_FEED_H = ["PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch"];
+// read by the feed's last entry (one guarded in-place edit of the "Rules Version" FEED_EXT entry in VALIDATION FREEZE +
+// RULES VERSION, as Ready Rank does — the feed tests that set that entry aside set these aside with it)
+function pwFeedPrep(){ try { return pwRun(); } catch (e) { console.warn("feed Pullback Watch", e); return null; } }
+function pwFeedCells(o, R){ const sym = o && (o.sym || (o.r && o.r.sym)), x = R && sym ? R.by.get(sym) : null; return x ? [x.st, x.tag, x.rank, +x.depth.toFixed(2), R.sw && R.sw.on ? "on" : "off"] : ["", "", "", "", ""]; }
+function pwDv(r, o){ if (!r || r.etf) return; const R = pwRun(), x = R ? R.by.get(r.sym) : null; if (!x) return; o.pw = {state: x.st, tag: x.tag, rank: x.rank, depthAdr: +x.depth.toFixed(2), swingLow: +x.P.toFixed(2), switchOn: !!(R.sw && R.sw.on)}; }
+// ---------- self-check: every listed name by this script's own count, straight from the bars ----------
+function pwSelf(){
+  const out = []; if (!HIST.nD || !S.has.hist || typeof dssBars !== "function") return out;
+  const R = pwRun(); if (!R) return out;
+  out.push({sym: "Pullback Watch", what: "Ranks run 1, 2, 3 … with liquid leaders first", ok: R.rows.every((o, i) => o.rank === i + 1 && (i === 0 || !(o.ll && !R.rows[i - 1].ll))), board: String(R.rows.length), mine: String(R.rows.length)});
+  for (const o of R.rows.slice(0, 25)) { const b = dssBars(o.sym), T = pwT(b); if (!b || T < 60) continue;
+    let H = -Infinity, iH = -1; for (let k = T - 20; k <= T; k++) if (b.h[k] >= H) { H = b.h[k]; iH = k; }
+    let a = 0; for (let k = T - 19; k <= T; k++) a += (b.h[k] - b.l[k]) / b.c[k] * 100; a /= 20;
+    const mine = (H - b.l[T]) / H * 100 / a; let lo = Infinity; for (let k = iH + 1; k <= T; k++) lo = Math.min(lo, b.l[k]); let P = Infinity; for (let k = Math.max(0, iH - 40); k < iH; k++) P = Math.min(P, b.l[k]);
+    out.push({sym: o.sym, what: "Pullback Watch: ADR off the high", ok: Math.abs(mine - o.depth) < 0.005 && mine <= PW.dMax + 1e-9 && (o.st === "Turning" || mine >= PW.dMin - 1e-9), board: o.depth.toFixed(2), mine: mine.toFixed(2)});
+    out.push({sym: o.sym, what: "Pullback Watch: low above the swing low", ok: lo > P && Math.abs(P - o.P) < 1e-6, board: p2(o.P), mine: p2(P)}); }
+  return out;
+}
+if (typeof SC_X !== "undefined") SC_X.push(pwSelf);
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   SETUPS ON ONE PAGE (2 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene, 2 Dec 2026 (chat): "end of the day i want my board to be simple. i only want 2 or max 3 playbooks. 2 longs and
+   1 short. all displayed clearly in the setups page." · "if anything is not useful lets just get rid of it." · on the short
+   side: one list only ("Selective short list only") · on the retired playbooks: "Off screen, feed columns kept" ·
+   "go ahead with the one page setups". Notion: Command Reference "RULINGS — 2 Dec 2026" (9).
+   WHAT IT DOES (when one page is on — the default):
+   - Setups shows, top to bottom: Entry Check lists (Leader Pullback), ETF setups, Pullback Watch, Shorts today, 21 Reclaim,
+     then the validation card and the trigger shadow log. No playbook switch: the "Playbook" control on Setups and its chip
+     in the top bar are hidden (one playbook page left, so nothing to switch). A browser left on S opens on Leader Pullback.
+   - Shorts today (#sflBox, the 21 Nov list — unchanged) is shown on this page right under Pullback Watch; its "Research
+     cards" switch is hidden. The S · Former Leader Short page — Short focus, Former leader lower high with Early retest,
+     Top failure, the short watch, the inverse ETF cards — is off the screen with the switch.
+   - Short tracker (#sflTrackBox) moves to the Board log, under the Pullback Watch tracker.
+   - Entry Check list rows show "2x FUND" after the ticker where the wrapper map (ADRF_WRAP) has a leveraged fund on that
+     stock — the same map the ADR floor uses. Text only.
+   - Settings → "Retired playbooks" (the Show switch for First Pullback / Shakeout Reclaim / Floor Bounce) is hidden.
+   - Shorts page: the pointer card to the S page is hidden.
+   - Settings → "Setups layout" → "Playbook switch (old)" puts every one of these back exactly as it was — the toggle back
+     to the old view (CLAUDE.md §4) until Eugene retires it.
+   NEVER CHANGES: any number, list, rank, check, state, feed column, log, snapshot or storage content. Every hidden card is
+   still computed (the Former Leader Short and Top failure runs, the FS feed columns, MAP's FS import, the trackers). Only where cards sit
+   and whether they show.
+   HOW: class html.onepg + CSS; two DOM moves after the existing draws (hook "tab" for Setups and the Board log, hook
+   "s61Card" for the fund text); hook "settings". No override.
+   TESTS: window.__DSB_SHOW_RETIRED (tools/pw-show-retired.js) leaves one page off unless adrb.onePage says otherwise, so the
+   older tests keep the page they were written for; tools/board-one-page-test.js tests the board as published.
+   STORAGE NEW: adrb.onePage (1 = one page, 0 = the old switch; absent = one page).
+   ===================================================================== */
+const ONEPG = {key: "adrb.onePage", on: false, lede: null};
+function onePgWanted(){
+  let v = null; try { v = store.get(ONEPG.key, null); } catch (e) {}
+  if (v === 1 || v === "1" || v === true) return true;
+  if (v === 0 || v === "0" || v === false) return false;
+  return !window.__DSB_SHOW_RETIRED;   // tests only (see the header); a browser never has it
+}
+function onePgApply(paint){
+  const want = onePgWanted(); if (want !== ONEPG.on) {
+    ONEPG.on = want; document.documentElement.classList.toggle("onepg", want);
+    const lede = document.querySelector("#tab-shorts .lede");
+    if (want) {
+      try { if (typeof pbCur === "function" && pbCur() === "fls") pbSet(1); } catch (e) { try { store.set("adrb.pb", 1); } catch (e2) {} }
+      if (lede) { ONEPG.lede = lede.innerHTML; lede.innerHTML = `Short-side research: the short research memory, failed rallies, the weakest groups and the weakness scans. Today's short list is on <b>Setups</b> ("Shorts today"). Shorts are watch only.`; }
+    } else if (lede && ONEPG.lede != null) { lede.innerHTML = ONEPG.lede; ONEPG.lede = null; }
+  }
+  if (paint && S.snap) { try { renderAll(); } catch (e) { console.warn("one page", e); } }
+}
+// Setups: Shorts today right under Pullback Watch (else under the Entry Check lists' cards, above 21 Reclaim)
+function onePgPlace(){
+  const tab = $("tab-plan"); if (!ONEPG.on || !tab || tab.classList.contains("pbFls") || tab.classList.contains("pbOn")) return;
+  const s = $("sflBox"); if (!s || s.parentElement !== tab) return;
+  const pw = $("pwBox"), nx = pw && pw.parentElement === tab ? pw.nextElementSibling : [$("r21Box"), $("valBox"), $("tsdBox")].find(e => e && e.parentElement === tab);
+  if (nx === s) return; if (nx) tab.insertBefore(s, nx); else tab.appendChild(s);
+}
+// Board log: the short tracker under the Pullback Watch tracker
+function onePgTrack(){
+  const tab = $("tab-journal"); if (!ONEPG.on || !tab || !S.snap) return;
+  if (!$("sflTrackBox") && typeof sflPaint === "function") { try { sflPaint(); } catch (e) { console.warn("one page / short tracker", e); } }
+  const b = $("sflTrackBox"); if (!b) return;
+  try { if (typeof sflTrackHTML === "function") b.innerHTML = sflTrackHTML(); } catch (e) { console.warn("one page / short tracker", e); }
+  if (b.parentElement !== tab || b !== tab.lastElementChild) tab.appendChild(b);
+}
+function onePgFunds(){
+  const box = $("s61Box"); if (!ONEPG.on || !box || typeof adrfWrapOf !== "function") return;
+  box.querySelectorAll("tr[data-sym] td.sym").forEach(td => { if (td.querySelector(".fundh")) return; let w = null; try { w = adrfWrapOf(td.closest("tr").dataset.sym); } catch (e) { w = null; }
+    if (w && w.wrap) td.insertAdjacentHTML("beforeend", ` <span class="fundh" title="A liquid leveraged fund on this stock (the wrapper map) — a way to trade the same setup">2x ${esc(w.wrap)}</span>`); });
+}
+hookOn("tab", "onePage", t => { if (!S.snap) return; if (t === "plan") onePgPlace(); else if (t === "journal") onePgTrack(); });
+hookOn("all", "onePage", ph => { if (ph !== "after" || !S.snap || !S.ui) return; if (S.ui.tab === "plan") onePgPlace(); else if (S.ui.tab === "journal") onePgTrack(); });
+hookOn("s61Card", "onePage", () => { onePgFunds(); onePgPlace(); });
+hookOn("settings", "onePage", () => {
+  const reset = $("sReset"); if (!reset || $("onePgSel")) return; const box = document.createElement("div");
+  box.innerHTML = `<h4>Setups layout</h4>
+    <div class="row"><div>Playbooks on Setups<div class="d">One page: Leader Pullback, Pullback Watch and Shorts today together, no playbook switch. Playbook switch (old): the page as it was before 2 Dec 2026, with S · Former Leader Short and its research cards, and the Retired playbooks setting.</div></div>
+    <div><select id="onePgSel"><option value="1" ${ONEPG.on ? "selected" : ""}>One page</option><option value="0" ${ONEPG.on ? "" : "selected"}>Playbook switch (old)</option></select></div></div>`;
+  reset.parentElement.before(box);
+  $("onePgSel").onchange = e => { try { store.set(ONEPG.key, e.target.value === "1" ? 1 : 0); } catch (er) {} onePgApply(true); toast(ONEPG.on ? "Setups on one page" : "Playbook switch is back"); };
+});
+document.head.insertAdjacentHTML("beforeend", `<style>
+html.onepg #pbTop, html.onepg #pbChip, html.onepg #shMoved, html.onepg div:has(> .row #pbCutSel){display:none!important}
+html.onepg #tab-plan:not(.pbFls):not(.pbOn) > #sflBox{display:block!important}
+html.onepg #tab-plan:not(.pbFls) > #sflBox #sflMoreSeg, html.onepg #tab-plan:not(.pbFls) > #sflBox .hd > .small.dim{display:none!important}
+.fundh{font-size:10.5px;font-weight:600;opacity:.7;border:1px solid var(--line,#8884);border-radius:4px;padding:0 4px;margin-left:4px;white-space:nowrap}
+</style>`);
+onePgApply(false);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -23712,7 +24116,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>#secStrip tr[data-sym]{cur
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-11-26", n: 2, what: "Market page: Sector stages card (the 11 sector ETFs: stage, RS, 20-day range break); entry type read (pullback or strength)"};
+const BOARD_VER = {date: "2026-12-02", n: 4, what: "Setups on one page: Leader Pullback, Pullback Watch and Shorts today together; leveraged fund beside stock setups; short panel routes back on one line"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
