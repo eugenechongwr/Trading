@@ -19095,7 +19095,12 @@ function flsLvKey(){
   const h = LV.hist ? [...LV.hist.values()].reduce((a, H) => a + (H && fin(H.e21) ? H.e21 : 0), 0) : 0;
   return [LV.cfg && LV.cfg.on ? 1 : 0, LV.frame.date, LV.frame.dataMs, LV.frame.phase, LV.today ? LV.today.size : 0, t, LV.hist ? LV.hist.size : 0, h].join(",");
 }
-function flsKey(){ const ck = typeof fileClock === "function" ? fileClock() : null; return [typeof pbKey === "function" ? pbKey() : dssKey(), JSON.stringify(mapRegime()), store._g, flsWeak().list.map(g => g.name).join(","), typeof liqKey === "function" ? liqKey() : "", S.stocks.length, flsGateMode(), flsLvKey(), S.etfs.length, ck ? ck.m : ""].join("|"); }
+// 5 Dec 2026 (structure only — no number changes): the remembered short lists are also rebuilt when any last price changed.
+// Before, a price that changed and then changed back with no setting / file / history change in between (the speed test's
+// in-place edit followed by a recompute) left the list built on the middle price, and the Data check badge showed one
+// false "5-day resistance, ADR $, test band" problem until the next setting change. A plain sum of the last prices.
+function flsPxSig(){ let a = 0; const R = S.rows || []; for (let i = 0; i < R.length; i++) { const v = R[i].last; if (v === v && v != null) a += v * (1 + (i % 7)); } return a; }
+function flsKey(){ const ck = typeof fileClock === "function" ? fileClock() : null; return [typeof pbKey === "function" ? pbKey() : dssKey(), JSON.stringify(mapRegime()), store._g, flsWeak().list.map(g => g.name).join(","), typeof liqKey === "function" ? liqKey() : "", S.stocks.length, flsGateMode(), flsLvKey(), S.etfs.length, ck ? ck.m : "", flsPxSig()].join("|"); }
 const flsByRS = (a, b) => ((a.r.rs ?? 1e9) - (b.r.rs ?? 1e9)) || (a.r.sym < b.r.sym ? -1 : a.r.sym > b.r.sym ? 1 : 0);
 // 10 Nov 2026: the Daily route's rank — earliest in the decline first (fewest sessions since the 50 SMA break), then weakest RS
 const flsBrkOf = o => o.x && fin(o.x.brk) ? o.x.brk : 1e9;
@@ -21522,20 +21527,31 @@ document.head.insertAdjacentHTML("beforeend", `<style>
    - Wrapper map: + SNDK → SNXX; + ANT on the no-wrapper list (mega, no wrapper); no removals. Tickers only, no market data.
    - Never changes: the 3.0 floor, the ADR formula, checks 1–11, check 1b, First Pullback / Former Leader Short rules, the ETF
      feed, the $20M wrapper check (still live from Massive), feed column headers, storage keys.
+   5 DEC 2026 — WRAPPER MAP MONTHLY REFRESH. TRADING LOGIC (the vehicle field for one name; no check, list, rank or level moves).
+   Eugene, 5 Dec 2026 (chat, "Deep Space Board — wrapper map edit (from monthly refresh 5 Dec 2026)"): "Add ANT -> ANTO to the
+   wrapper map. Remove ANT from the "no trading wrapper" list." · "No other map changes. AAPL -> AAPU stays mapped (it is under
+   $20M now; the runtime check handles that)." · "Mega-cap threshold stays $500B."
+   - ADRF_WRAP + ANT → ANTO; ANT leaves ADRF_NOWRAP. Tickers only, no market data. Nothing else in the map moves.
+   - Wrapper OK stays the live ≥ $20M read from Massive (adrfWrapFill → adrfDv20). A wrapper with fewer finished daily bars
+     than ADRF_T.wrapMinBars (a newly listed fund) reads null: Wrapper $Vol20 and Wrapper OK stay blank, vehicle "stock /
+     options", no error — and it is read again on the next session date, so it fills in by itself once it has enough bars.
+   - Never changes: the $500B exemption, the 3.0 floor, Entry Check, First Pullback / Former Leader Short, the ETF feed, the
+     Rules Version hash inputs (the map is not one), feed column headers, storage keys.
    ===================================================================== */
 const ADRF_DEF = {floor: 3.0, megaB: 500};   // 21 Nov 2026: mega-cap exemption $500B (was $200B) — see "21 NOV 2026" in the header
 const ADRF_T = {n50: 50, wrapMin: 20e6, wrapN: 20, wrapMinBars: 15, capCap: 80};
-const ADRF_WRAP_CHECKED = "2026-11-21";
+const ADRF_WRAP_CHECKED = "2026-12-05";
 // underlying → its 2x wrapper (MAP v4.11 callout item 4). Monthly refresh 11 Nov 2026 (Eugene): + SPCX→SPCH, INTC→INTW,
 // SKHY→SKUU, DELL→DLLL; − CRM→CRMG (CRM below $200B); PLTR → PTIR (was PLTU; Eugene: "Switch to PTIR"); + GOOG→GGLL
 // (Eugene: "Add GOOG → GGLL"). 21 Nov 2026 (MAP handover "Deep Space Board wrapper map"; Eugene: "map edits and move board
 // to 500B"): + SNDK→SNXX; + ANT on the no-wrapper list; no removals. Map membership never makes a name mega (that is
 // market cap ≥ the exemption only — $500B from 21 Nov 2026, was $200B), and OK is never set here: it is always the live
-// ≥ $20M check from Massive.
+// ≥ $20M check from Massive. 5 Dec 2026 (monthly refresh; Eugene: "Add ANT -> ANTO to the wrapper map. Remove ANT from
+// the "no trading wrapper" list." · "No other map changes."): + ANT→ANTO; ANT off the no-wrapper list.
 const ADRF_WRAP = {NVDA: "NVDL", TSLA: "TSLL", MU: "MUU", AMD: "AMDL", GOOGL: "GGLL", GOOG: "GGLL", META: "METU", AMZN: "AMZU", MSFT: "MSFU", TSM: "TSMX", AVGO: "AVL",
   AAPL: "AAPU", PLTR: "PTIR", ORCL: "ORCX", UNH: "UNHG", LLY: "LLYX", NFLX: "NFXL", "BRK.B": "BRKU",
-  SPCX: "SPCH", INTC: "INTW", SKHY: "SKUU", DELL: "DLLL", SNDK: "SNXX"};   // tickers only — no market data in the code
-const ADRF_NOWRAP = new Set(["JPM", "WMT", "V", "MA", "COST", "ANT"]);   // no trading wrapper found (10 Nov 2026; + ANT 21 Nov 2026)
+  SPCX: "SPCH", INTC: "INTW", SKHY: "SKUU", DELL: "DLLL", SNDK: "SNXX", ANT: "ANTO"};   // tickers only — no market data in the code
+const ADRF_NOWRAP = new Set(["JPM", "WMT", "V", "MA", "COST"]);   // no trading wrapper found (10 Nov 2026; ANT was here 21 Nov – 5 Dec 2026, now mapped to ANTO)
 const ADRF_H = ["ADR 50D", "ADR Floor Value", "ADR Floor", "Mega", "Market Cap $B", "Wrapper", "Wrapper $Vol20 $M", "Wrapper OK"];
 const ADRF = {feed: false, ver: 0, key: "", map: new Map(), cap: null, wrap: null, capBusy: false, wrapBusy: false, capTried: "", wrapTried: "", errs: []};
 const ADRX = {key: "", map: new Map()};
@@ -24519,6 +24535,107 @@ onePgApply(false);
 <script>
 "use strict";
 /* =====================================================================
+   EARNINGS GAP PULLBACK — TAG + CARD (6 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene, 6 Dec 2026 (chat): "I want to have a playbook that also focuses on post earnings gap. If these can become a
+   subset of leader pullback it will be even better. I need a better focus list." · "Use relative strength. Themes. Pivot
+   entry locations as guiding principles." · on the board: "Display-only tag now" (the full build — feed columns, tracker,
+   list rules — waits for the end of the validation test on 14 Dec 2026 and for the rule to be written in Notion).
+   His answers the same day, which this card shows and nothing here enforces: quality bar "RS 80 + theme + close";
+   entry spots "3 pivots, day 2–20"; trigger / stop / kill "Same as Leader Pullback".
+   WHAT IT DOES
+   - pegFrom (pure, from the stored daily bars and the file's "Recent earnings date"): the reaction day (the first bar on /
+     after the earnings date or the one after it, whichever opened with the bigger gap — the same pick as the Screens
+     page's earnings screen); the gap must be ≥ 5% and ≥ 1.5 × the 20-session ADR% before it, on volume ≥ 3 × the prior
+     50-session average or ≥ 9M shares, with a prior 50-session average dollar volume ≥ $100M (the nightly PEG job's screen,
+     recomputed here on the board's own bars). Levels: pre-gap close, gap-day open / high / low / close.
+   - State on the last bar: "Gap day" (no entry on the gap day), then for sessions 1–20 after it "At gap-day close",
+     "At gap-day open", "At the 9 EMA" (the session's low within 0.5 ADR of that spot; the 9 EMA only once it is at or
+     above the gap-day open), else "Waiting". "Off" after a daily close under the gap-day low, "Dead" after a close at or
+     under the pre-gap close — both leave the card (counted in its foot).
+   - Grade: A = RS 90+, a leading theme and a gap day that closed in the top half of its range; B = RS 80+ and one of the
+     other two; C = everything else (watch only). Leading theme = the board's group state "Leading", or 2+ gap names in
+     the same group on this card.
+   - ON SCREEN: card "Earnings gap pullback" on Setups, right above Pullback Watch; a "PEG A / B / C" tag after the ticker
+     on the long-side lists (Entry Check, Daily Plan, held, Watchlist, MAP lists, Focus).
+   - Never changes: any check, list, rank, state, zone, stop, the plan, the feeds, the connector, MAP's lists, the Rules
+     Version hash inputs. Reads only. Storage: none. Self-check: none (no trading number) — tools/board-peg-test.js
+     recomputes the card separately. Hooks: "s61Card", "tab", "all". No override.
+   ===================================================================== */
+const PEG_T = {look: 20, gapPct: 5, gapAdr: 1.5, volX: 3, volSh: 9e6, dv: 100e6, rs: 80, rsA: 90, near: 0.5, adrN: 20, volN: 50, cap: 1e9, erCal: 45};
+function pegFrom(b, D){
+  if (!b || !(b.n >= PEG_T.adrN + 3) || !/^\d{4}-\d\d-\d\d$/.test(D || "")) return null;
+  const last = b.n - 1; let i = b.n; while (i > 0 && b.dates[i - 1] >= D) i--;
+  if (i >= b.n || i === 0 || b.dates[i] > addDays(D, 4)) return null;
+  let t = -1, gap = null;
+  for (const u of [i, i + 1]) { if (u > last || !(b.c[u - 1] > 0) || !fin(b.o[u]) || !(b.o[u] > 0)) continue; const g = (b.o[u] / b.c[u - 1] - 1) * 100; if (gap == null || Math.abs(g) > Math.abs(gap)) { gap = g; t = u; } }
+  if (t < PEG_T.adrN || last - t > PEG_T.look) return null;
+  const adrAt = u => { let a = 0; for (let k = u - PEG_T.adrN + 1; k <= u; k++) { if (!(b.l[k] > 0) || !fin(b.h[k])) return NaN; a += b.h[k] / b.l[k] - 1; } return a / PEG_T.adrN * 100; };
+  const adrPre = adrAt(t - 1); if (!(adrPre > 0) || !(gap >= PEG_T.gapPct) || !(gap >= PEG_T.gapAdr * adrPre)) return null;
+  const n0 = Math.max(0, t - PEG_T.volN); let vs = 0, ds = 0, vn = 0; for (let k = n0; k < t; k++) if (fin(b.v[k]) && fin(b.c[k])) { vs += b.v[k]; ds += b.v[k] * b.c[k]; vn++; }
+  if (vn < PEG_T.adrN) return null; const vAvg = vs / vn, dvAvg = ds / vn, volX = vAvg > 0 ? b.v[t] / vAvg : NaN;
+  if (!(volX >= PEG_T.volX || b.v[t] >= PEG_T.volSh) || !(dvAvg >= PEG_T.dv)) return null;
+  const preC = b.c[t - 1], gO = b.o[t], gH = b.h[t], gL = b.l[t], gC = b.c[t], age = last - t;
+  let dead = false, off = false; for (let k = t; k <= last; k++) { if (b.c[k] <= preC) dead = true; if (k > t && b.c[k] < gL) off = true; }
+  const al = 2 / 10; let e9 = NaN, q = 0; for (let k = 0; k <= last; k++) { if (k < 9) { q += b.c[k]; if (k === 8) e9 = q / 9; } else e9 = al * b.c[k] + (1 - al) * e9; }
+  const adrNow = adrAt(last), adrD = adrNow > 0 ? adrNow / 100 * b.c[last] : NaN, lo = b.l[last], near = L => fin(L) && fin(adrD) && Math.abs(lo - L) <= PEG_T.near * adrD;
+  const st = dead ? "Dead" : off ? "Off" : age === 0 ? "Gap day" : near(gC) ? "At gap-day close" : near(gO) ? "At gap-day open" : (e9 >= gO && near(e9)) ? "At the 9 EMA" : "Waiting";
+  return {date: b.dates[t], age, gap, adrPre, gapAdr: gap / adrPre, volX, volSh: b.v[t], dvAvg, preC, gO, gH, gL, gC, strong: gC >= (gH + gL) / 2, e9, adrD, lo, st, live: !dead && !off};
+}
+const pegGrade = (rs, theme, strong) => (rs ?? -1) >= PEG_T.rsA && theme && strong ? "A" : (rs ?? -1) >= PEG_T.rs && (theme || strong) ? "B" : "C";
+const PEGX = {key: "", res: null};
+function pegRun(){
+  if (!S.snap || !S.has || !S.has.hist || typeof dssBars !== "function" || !HIST.nD) return null;
+  const k = dssKey() + "|" + (typeof flsPxSig === "function" ? flsPxSig() : "") + "|" + store._g; if (PEGX.key === k && PEGX.res) return PEGX.res;
+  const all = [];
+  for (const r of S.stocks) { if (!r.err || r.erAgo == null || r.erAgo < 0 || r.erAgo > PEG_T.erCal) continue; if (isFinite(r.mcap) && r.mcap > 0 && r.mcap < PEG_T.cap) continue;
+    let g = null; try { g = pegFrom(dssBars(r.sym), String(r.err).slice(0, 10)); } catch (e) { g = null; } if (g) all.push({r, sym: r.sym, g}); }
+  const live = all.filter(o => o.g.live), cnt = {}; live.forEach(o => { cnt[o.r.group] = (cnt[o.r.group] || 0) + 1; });
+  for (const o of live) { const gs = S.groupMap && S.groupMap.get(o.r.group); o.lead = !!(gs && gs.state === "Leading"); o.multi = cnt[o.r.group] >= 2 && o.r.group !== "—"; o.theme = o.lead || o.multi; o.grade = pegGrade(o.r.rs, o.theme, o.g.strong); }
+  const so = {"At gap-day close": 0, "At gap-day open": 1, "At the 9 EMA": 2, "Waiting": 3, "Gap day": 4};
+  live.sort((a, b) => (a.grade < b.grade ? -1 : a.grade > b.grade ? 1 : 0) || (so[a.g.st] - so[b.g.st]) || ((b.r.rs ?? -1) - (a.r.rs ?? -1)) || (a.sym < b.sym ? -1 : 1));
+  PEGX.key = k; PEGX.res = {rows: live, bySym: new Map(live.map(o => [o.sym, o])), off: all.filter(o => !o.g.live && o.g.st === "Off").length, dead: all.filter(o => o.g.st === "Dead").length}; return PEGX.res;
+}
+function pegTitle(o){ const g = o.g; return `Earnings gap ${g.date} (+${g.gap.toFixed(1)}%, ${g.gapAdr.toFixed(1)} ADR, session ${g.age} of ${PEG_T.look}). Grade ${o.grade}: RS ${o.r.rs ?? "?"}, ${o.theme ? "leading theme" : "no leading theme"}, gap day closed in the ${g.strong ? "top" : "bottom"} half. ${g.st}. Buy spots: gap-day close ${p2(g.gC)}, gap-day open ${p2(g.gO)}, 9 EMA ${p2(g.e9)}. Off the list on a close under ${p2(g.gL)}; dead on a close at or under ${p2(g.preC)}. Display only.`; }
+function pegCardHTML(){
+  const hd = `<div class="hd"><h2>Earnings gap pullback</h2><span class="sub">on trial · display only — a tag and the levels; changes no list, rank or feed · strong stocks that gapped up on earnings, bought on a pullback from the session after the gap</span></div>`;
+  if (!S.has || !S.has.hist || !HIST.nD) return hd + `<div class="bd"><div class="empty">Needs the stored price history.</div></div>`;
+  const R = pegRun(); if (!R) return hd + `<div class="bd"><div class="empty">Load the files first.</div></div>`;
+  const pill = st => `<span class="pill ${/^At /.test(st) ? "go" : "wait"}">${esc(st)}</span>`;
+  const row = o => { const g = o.g; return `<tr data-sym="${esc(o.sym)}"><td class="l sym">${esc(o.sym)}</td><td><b class="pegg peg${o.grade}">${o.grade}</b></td><td class="l">${pill(g.st)}</td><td>${o.r.rs ?? "—"}</td><td class="l small" title="${esc(o.lead ? "The board's group state is Leading" : o.multi ? "2 or more earnings-gap names in this group" : "Not a leading group, and the only gap name in it")}">${esc(o.r.group || "—")}${o.theme ? " ✓" : ""}</td><td class="small">${esc(g.date)} <span class="dim">· ${g.age}</span></td><td title="Open vs the prior close; in ADR of the 20 sessions before the gap">+${g.gap.toFixed(1)}% <span class="dim">· ${g.gapAdr.toFixed(1)} ADR</span></td><td title="Gap-day volume vs the prior 50-session average">${fin(g.volX) ? g.volX.toFixed(1) + "×" : "—"}</td><td title="Gap day closed in the ${g.strong ? "top" : "bottom"} half of its range">${g.strong ? "top" : "<span class=\"dim\">bottom</span>"}</td><td><b>${p2(g.gC)}</b></td><td><b>${p2(g.gO)}</b></td><td>${g.e9 >= g.gO ? p2(g.e9) : `<span class="dim" title="The 9 EMA is still under the gap-day open — not a buy spot yet">${p2(g.e9)}</span>`}</td><td title="A daily close under the gap-day low takes the name off">${p2(g.gL)}</td><td title="A daily close at or under the pre-gap close ends it for good">${p2(g.preC)}</td></tr>`; };
+  const th = `<thead><tr><th class="l">Ticker</th><th title="A = RS 90+, leading theme, strong gap-day close · B = RS 80+ and one of the other two · C = watch only">Grade</th><th class="l">State</th><th>RS</th><th class="l">Group (✓ = leading theme)</th><th>Gap date · sessions since</th><th>Gap</th><th>Volume</th><th>Gap-day close in</th><th title="Buy spot 1">Gap-day close</th><th title="Buy spot 2">Gap-day open</th><th title="Buy spot 3, once it is at or above the gap-day open">9 EMA</th><th>Off below (gap-day low)</th><th>Dead at (pre-gap close)</th></tr></thead>`;
+  const ab = R.rows.filter(o => o.grade !== "C"), c = R.rows.filter(o => o.grade === "C");
+  const tbl = ab.length ? `<div class="tscroll" style="max-height:none"><table class="mini pegt">${th}<tbody>${ab.map(row).join("")}</tbody></table></div>` : `<div class="empty" style="padding:4px 0"><b>No grade A or B earnings gap in the file.</b> Nothing with RS ${PEG_T.rs}+ gapped up at least ${PEG_T.gapPct}% and ${PEG_T.gapAdr} ADR on earnings in the last ${PEG_T.look} sessions and still holds its gap-day low.</div>`;
+  const fold = c.length ? `<details class="pwf" style="margin-top:6px"><summary>Grade C — watch only (${c.length})</summary><div class="tscroll" style="max-height:none"><table class="mini pegt">${th}<tbody>${c.map(row).join("")}</tbody></table></div></details>` : "";
+  const foot = `<div class="small dim" style="margin-top:6px">${R.rows.length} name${R.rows.length === 1 ? "" : "s"} holding the gap · ${R.off} off (closed under the gap-day low) · ${R.dead} dead (closed at or under the pre-gap close) · only names in the stock file with a "Recent earnings date". Never on the gap day. A buy spot is in play when the session's low is within ${PEG_T.near} ADR of it; the entry is the usual one — from 10:00 ET, a buy stop over the opening range high or a 30-min reversal candle's high, stop = low of day.</div>`;
+  return hd + `<div class="bd">${tbl}${fold}${foot}</div>`;
+}
+function pegPaint(){
+  const tab = $("tab-plan"), ref = $("s61Box"); if (!tab || !ref || !S.snap) return;
+  let box = $("pegBox"); if (!box) { tab.insertAdjacentHTML("beforeend", `<div class="card g1" id="pegBox"></div>`); box = $("pegBox"); }
+  const nx = [$("pwBox"), $("sflBox"), $("r21Box"), $("valBox"), $("tsdBox")].find(e => e && e.parentElement === tab); if (nx) { if (box.nextElementSibling !== nx) tab.insertBefore(box, nx); } else if (box !== tab.lastElementChild) tab.appendChild(box);
+  try { box.innerHTML = pegCardHTML(); } catch (e) { console.error("earnings gap pullback", e); box.innerHTML = `<div class="hd"><h2>Earnings gap pullback</h2></div><div class="bd"><div class="empty">Couldn't be drawn (error logged).</div></div>`; }  if (!box.dataset.peg) { box.dataset.peg = "1"; box.addEventListener("click", e => { const tr = e.target.closest("tr[data-sym]"); if (tr) openDrawer(tr.dataset.sym); }); }
+}
+function pegTag(root){
+  if (!root) return; let R = null; try { R = pegRun(); } catch (e) { R = null; } if (!R || !R.rows.length) return;
+  root.querySelectorAll("tr[data-sym] td.sym").forEach(td => { if (td.querySelector(".pegb")) return; const o = R.bySym.get(td.closest("tr").dataset.sym); if (o) td.insertAdjacentHTML("beforeend", ` <span class="pegb peg${o.grade}" title="${esc(pegTitle(o))}">PEG ${o.grade}</span>`); });
+}
+function pegTagAll(){ for (const id of ["s61Box", "dpBox", "homeHeld", "watchBody", "listsBox", "focusBox"]) try { pegTag($(id)); } catch (e) {} }
+hookOn("s61Card", "earningsGap", () => { pegPaint(); try { pegTag($("s61Box")); } catch (e) {} });
+hookOn("tab", "earningsGap", () => { if (S.snap) pegTagAll(); });
+hookOn("all", "earningsGap", ph => { if (ph === "after" && S.snap) pegTagAll(); });
+document.head.insertAdjacentHTML("beforeend", `<style>
+.pegb{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink-2);vertical-align:1px;white-space:nowrap}
+.pegb.pegA,.pegg.pegA{color:#fff;background:var(--st1);border-color:var(--st1)}
+.pegb.pegB{border-color:var(--st1);color:var(--st1)}
+.pegb.pegC{opacity:.7}
+.pegg{display:inline-block;min-width:18px;text-align:center;border-radius:4px;padding:0 4px}
+.pegg.pegB{color:var(--st1)} .pegg.pegC{color:var(--ink-3)}
+#pegBox tr[data-sym]{cursor:pointer}
+</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -24529,7 +24646,7 @@ onePgApply(false);
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-02", n: 4, what: "Setups on one page: Leader Pullback, Pullback Watch and Shorts today together; leveraged fund beside stock setups; short panel routes back on one line"};
+const BOARD_VER = {date: "2026-12-06", n: 1, what: "Earnings gap pullback: a card on Setups and a PEG tag on the long lists (display only, on trial)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
