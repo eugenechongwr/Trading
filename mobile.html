@@ -24634,6 +24634,27 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 </style>`);
 </script>
 <script>
+/* =====================================================================
+   EARNINGS GAP PULLBACK — ON THE WATCHLIST PAGE (6 Dec 2026) — DISPLAY ONLY. Same 2-week trial as the card (docs/trials.md).
+   Eugene, 6 Dec 2026 (chat): "why is the earning gap pullback not on the watchlist tab as well" · "yes add it".
+   Before this the Watchlist page only carried the "PEG A / B / C" tag on names that were there for another reason, so a
+   gap name on no other list never showed on that page.
+   WHAT IT DOES: draws the same "Earnings gap pullback" card (pegCardHTML — same rows, grades, states and levels as the
+   Setups card, nothing recomputed) on the Watchlist page, right above the watchlist groups (outside #watchBody, which
+   renderWatch redraws). A click on a row opens the ticker.
+   Never changes: the watchlist groups or their order, any list, rank, state, the plan, the feeds, MAP's lists. Reads only.
+   Storage: none. Self-check: none. Hooks: "tab", "all". No override. Test: tools/board-peg-test.js.
+   ===================================================================== */
+function pegWatchPaint(){
+  const tab = $("tab-watch"), wb = $("watchBody"); if (!tab || !wb || !S.snap || typeof pegCardHTML !== "function") return;
+  let box = $("pegWatchBox"); if (!box) { wb.insertAdjacentHTML("beforebegin", `<div class="card g1" id="pegWatchBox"></div>`); box = $("pegWatchBox"); box.addEventListener("click", e => { const tr = e.target.closest("tr[data-sym]"); if (tr) openDrawer(tr.dataset.sym); }); }
+  else if (box.nextElementSibling !== wb) wb.before(box);
+  try { box.innerHTML = pegCardHTML(); } catch (e) { console.error("earnings gap pullback (watchlist)", e); box.innerHTML = `<div class="hd"><h2>Earnings gap pullback</h2></div><div class="bd"><div class="empty">Couldn't be drawn (error logged).</div></div>`; }
+}
+hookOn("tab", "earningsGapWatch", t => { if (t === "watch") pegWatchPaint(); });
+hookOn("all", "earningsGapWatch", ph => { if (ph === "after" && S.snap && $("pegWatchBox")) pegWatchPaint(); });
+</script>
+<script>
 "use strict";
 /* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
@@ -24646,7 +24667,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-06", n: 1, what: "Earnings gap pullback: a card on Setups and a PEG tag on the long lists (display only, on trial)"};
+const BOARD_VER = {date: "2026-12-06", n: 2, what: "Earnings gap pullback card also on the Watchlist page (display only, on trial)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
