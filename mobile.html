@@ -24604,11 +24604,20 @@ function pegCardHTML(){
   const row = o => { const g = o.g; return `<tr data-sym="${esc(o.sym)}"><td class="l sym">${esc(o.sym)}</td><td><b class="pegg peg${o.grade}">${o.grade}</b></td><td class="l">${pill(g.st)}</td><td>${o.r.rs ?? "—"}</td><td class="l small" title="${esc(o.lead ? "The board's group state is Leading" : o.multi ? "2 or more earnings-gap names in this group" : "Not a leading group, and the only gap name in it")}">${esc(o.r.group || "—")}${o.theme ? " ✓" : ""}</td><td class="small">${esc(g.date)} <span class="dim">· ${g.age}</span></td><td title="Open vs the prior close; in ADR of the 20 sessions before the gap">+${g.gap.toFixed(1)}% <span class="dim">· ${g.gapAdr.toFixed(1)} ADR</span></td><td title="Gap-day volume vs the prior 50-session average">${fin(g.volX) ? g.volX.toFixed(1) + "×" : "—"}</td><td title="Gap day closed in the ${g.strong ? "top" : "bottom"} half of its range">${g.strong ? "top" : "<span class=\"dim\">bottom</span>"}</td><td><b>${p2(g.gC)}</b></td><td><b>${p2(g.gO)}</b></td><td>${g.e9 >= g.gO ? p2(g.e9) : `<span class="dim" title="The 9 EMA is still under the gap-day open — not a buy spot yet">${p2(g.e9)}</span>`}</td><td title="A daily close under the gap-day low takes the name off">${p2(g.gL)}</td><td title="A daily close at or under the pre-gap close ends it for good">${p2(g.preC)}</td></tr>`; };
   const th = `<thead><tr><th class="l">Ticker</th><th title="A = RS 90+, leading theme, strong gap-day close · B = RS 80+ and one of the other two · C = watch only">Grade</th><th class="l">State</th><th>RS</th><th class="l">Group (✓ = leading theme)</th><th>Gap date · sessions since</th><th>Gap</th><th>Volume</th><th>Gap-day close in</th><th title="Buy spot 1">Gap-day close</th><th title="Buy spot 2">Gap-day open</th><th title="Buy spot 3, once it is at or above the gap-day open">9 EMA</th><th>Off below (gap-day low)</th><th>Dead at (pre-gap close)</th></tr></thead>`;
   const ab = R.rows.filter(o => o.grade !== "C"), c = R.rows.filter(o => o.grade === "C");
-  const tbl = ab.length ? `<div class="tscroll" style="max-height:none"><table class="mini pegt">${th}<tbody>${ab.map(row).join("")}</tbody></table></div>` : `<div class="empty" style="padding:4px 0"><b>No grade A or B earnings gap in the file.</b> Nothing with RS ${PEG_T.rs}+ gapped up at least ${PEG_T.gapPct}% and ${PEG_T.gapAdr} ADR on earnings in the last ${PEG_T.look} sessions and still holds its gap-day low.</div>`;
+  const one = `<div class="tscroll" style="max-height:none"><table class="mini pegt">${th}<tbody>${ab.map(row).join("")}</tbody></table></div>`, split = pegSplitOn();
+  const GR = [["At gap-day close", "At the gap-day close"], ["At gap-day open", "At the gap-day open"], ["At the 9 EMA", "At the 9 EMA"], ["Waiting", "Waiting — holding the gap, not at a buy spot"], ["Gap day", "Gap day — no entry today"]];
+  const grp = () => (ab.some(o => /^At /.test(o.g.st)) ? "" : `<div class="small dim" style="padding:2px 0 4px">No grade A or B name is at a buy spot right now.</div>`) + GR.map(([st, lab]) => { const rs = ab.filter(o => o.g.st === st); return rs.length ? `<div class="pegh">${lab} <span class="dim">· ${rs.length}</span></div><div class="tscroll" style="max-height:none"><table class="mini pegt" data-pegst="${st}">${th}<tbody>${rs.map(row).join("")}</tbody></table></div>` : ""; }).join("");
+  const tbl = ab.length ? (split ? grp() : one) : `<div class="empty" style="padding:4px 0"><b>No grade A or B earnings gap in the file.</b> Nothing with RS ${PEG_T.rs}+ gapped up at least ${PEG_T.gapPct}% and ${PEG_T.gapAdr} ADR on earnings in the last ${PEG_T.look} sessions and still holds its gap-day low.</div>`;
   const fold = c.length ? `<details class="pwf" style="margin-top:6px"><summary>Grade C — watch only (${c.length})</summary><div class="tscroll" style="max-height:none"><table class="mini pegt">${th}<tbody>${c.map(row).join("")}</tbody></table></div></details>` : "";
   const foot = `<div class="small dim" style="margin-top:6px">${R.rows.length} name${R.rows.length === 1 ? "" : "s"} holding the gap · ${R.off} off (closed under the gap-day low) · ${R.dead} dead (closed at or under the pre-gap close) · only names in the stock file with a "Recent earnings date". Never on the gap day. A buy spot is in play when the session's low is within ${PEG_T.near} ADR of it; the entry is the usual one — from 10:00 ET, a buy stop over the opening range high or a 30-min reversal candle's high, stop = low of day.</div>`;
-  return hd + `<div class="bd">${tbl}${fold}${foot}</div>`;
+  const sw = ab.length ? `<div class="small" style="margin-top:4px"><a href="#" data-pegsplit="${split ? 0 : 1}">${split ? "Show as one table" : "Group by buy spot"}</a></div>` : "";
+  return hd + `<div class="bd">${tbl}${fold}${sw}${foot}</div>`;
 }
+// 7 Dec 2026 (Eugene: "yes split it into groups by buy spot") — the grade A / B rows are drawn as one small table per buy
+// spot (gap-day close, gap-day open, 9 EMA, then Waiting and Gap day); same rows, same order inside a group. The link
+// under the card switches back to the one table. Display only. Storage NEW: adrb.pegSplit (false = one table).
+function pegSplitOn(){ try { return store.get("adrb.pegSplit", true) !== false; } catch (e) { return true; } }
+document.addEventListener("click", e => { const a = e.target.closest("a[data-pegsplit]"); if (!a) return; e.preventDefault(); try { store.set("adrb.pegSplit", a.dataset.pegsplit === "1"); } catch (x) {} try { pegPaint(); if (typeof pegWatchPaint === "function" && $("pegWatchBox")) pegWatchPaint(); } catch (x) {} });
 function pegPaint(){
   const tab = $("tab-plan"), ref = $("s61Box"); if (!tab || !ref || !S.snap) return;
   let box = $("pegBox"); if (!box) { tab.insertAdjacentHTML("beforeend", `<div class="card g1" id="pegBox"></div>`); box = $("pegBox"); }
@@ -24624,6 +24633,7 @@ hookOn("s61Card", "earningsGap", () => { pegPaint(); try { pegTag($("s61Box")); 
 hookOn("tab", "earningsGap", () => { if (S.snap) pegTagAll(); });
 hookOn("all", "earningsGap", ph => { if (ph === "after" && S.snap) pegTagAll(); });
 document.head.insertAdjacentHTML("beforeend", `<style>
+.pegh{font-weight:600;font-size:12.5px;margin:8px 0 3px}.pegh:first-child{margin-top:0}
 .pegb{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--ink-2);vertical-align:1px;white-space:nowrap}
 .pegb.pegA,.pegg.pegA{color:#fff;background:var(--st1);border-color:var(--st1)}
 .pegb.pegB{border-color:var(--st1);color:var(--st1)}
@@ -24667,7 +24677,7 @@ hookOn("all", "earningsGapWatch", ph => { if (ph === "after" && S.snap && $("peg
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-06", n: 2, what: "Earnings gap pullback card also on the Watchlist page (display only, on trial)"};
+const BOARD_VER = {date: "2026-12-07", n: 1, what: "Earnings gap pullback card grouped by buy spot (display only, on trial)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
