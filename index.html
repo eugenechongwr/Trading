@@ -3694,7 +3694,7 @@ function liveRow(o, s, F, ST){
   r._rel = rel; ST[rel === "prev?" ? "prevQ" : rel]++;
 
   if (F.phase === "pm") {
-    const fresh = mn.t && dET(mn.t) === F.date;
+    const fresh = mn.t && dET(mn.t) === F.date && !F.ovn && (typeof lvPmPrint !== "function" || lvPmPrint(mn.t));   // 7 Dec 2026 OVERNIGHT SESSION GUARD: a print from the overnight session (before 04:00 ET) is not a premarket price
     if (fresh && posN(mn.c) && prevC) { r.pmp = mn.c; r.pmc = (mn.c / prevC - 1) * 100; ST.pmOk++; } else { delete r.pmp; delete r.pmc; }
     ["pmgap", "pmh", "pml", "pmv"].forEach(k => delete r[k]);
     if (prevC) r.price = prevC;
@@ -3748,7 +3748,7 @@ function liveSnap(base, ST){
   const F = LV.frame, map = new Map();
   for (const [sym, o] of base.map) { const s = LV.snaps.get(sym); if (!s) { map.set(sym, {...o, liveMiss: true}); ST.miss++; continue; } map.set(sym, liveRow(o, s, F, ST)); ST.n++; }
   const t = hhmm(etMin(F.dataMs - 1) + 1);
-  return {files: [{name: `Massive ${F.phase === "pm" ? "premarket" : "live"} ${t} ET`, rows: map.size, cols: ["price", "open/high/low", "VWAP", "volume", "rel. volume", "30-min bars", "9/21 EMA", "SMAs"], unknown: []}, ...base.files],
+  return {files: [{name: `Massive ${F.ovn ? "overnight" : F.phase === "pm" ? "premarket" : "live"} ${t} ET`, rows: map.size, cols: ["price", "open/high/low", "VWAP", "volume", "rel. volume", "30-min bars", "9/21 EMA", "SMAs"], unknown: []}, ...base.files],
     map, asOf: F.date, mtime: F.dataMs, live: {mode: F.phase, dataMs: F.dataMs, date: F.date}};
 }
 function newStats(){ return {n: 0, miss: 0, same: 0, prev: 0, prevQ: 0, old: 0, noPrice: 0, pmOk: 0, smaRolled: 0, smaFrozen: 0, bars: 0, chk: []}; }
@@ -3793,7 +3793,8 @@ async function liveRefresh(){
     for (const t of snaps.values()) { const mt = t.min && t.min.t; if (mt > dataMs) dataMs = mt; }
     if (dataMs) dataMs += 60e3; else for (const t of snaps.values()) { const u = t.updated ? t.updated / 1e6 : 0; if (u > dataMs) dataMs = u; }
     if (!dataMs) throw {msg: "Massive returned no timestamps"};
-    const date = dET(dataMs - 1), m = etMin(dataMs - 1) + 1, phase = m <= 570 ? "pm" : "rth";
+    const SS = typeof lvSessOf === "function" ? lvSessOf(dataMs) : null;   // 7 Dec 2026 OVERNIGHT SESSION GUARD
+    const date = SS ? SS.date : dET(dataMs - 1), m = etMin(dataMs - 1) + 1, phase = SS ? SS.phase : (m <= 570 ? "pm" : "rth");
     // 2 · trading calendar (holidays included) and the closes the averages need
     if (!LV.cal || LV.cal.date !== date) {
       const j = await mGet(`/v2/aggs/ticker/SPY/range/1/day/${addDays(date, -420)}/${date}`, {adjusted: "true", sort: "asc", limit: "5000"});
@@ -3807,9 +3808,10 @@ async function liveRefresh(){
       const mp = new Map(); for (const x of (j.results || [])) mp.set(x.T, [x.o, x.c]); LV.gd.set(d, mp);
     });
     for (const k of [...LV.gd.keys()]) if (!want.includes(k)) LV.gd.delete(k);
+    if (SS && SS.ovn && (prevDate !== prevSess(date) || !(LV.gd.get(prevDate) || {size: 0}).size)) throw {msg: `overnight: Massive has no closes for ${prevSess(date)} yet — nothing changed`};   // 7 Dec 2026: never hold prices at an older close
     const drop = {}; if (phase === "rth") for (const N of [10, 20, 50, 200]) { const d = ss[L - N], mp = d && LV.gd.get(d); if (mp) { drop[N] = new Map(); for (const [k, v] of mp) drop[N].set(k, v[1]); } }
     LV.snaps = snaps;
-    LV.frame = {dataMs, date, prevDate, phase, tIn: phase === "rth" ? clamp(m - 570, 0, 390) : 0, gPrev: LV.gd.get(prevDate) || null, drop};
+    LV.frame = {dataMs, date, prevDate, phase, tIn: phase === "rth" ? clamp(m - 570, 0, 390) : 0, gPrev: LV.gd.get(prevDate) || null, drop, ovn: !!(SS && SS.ovn)};
     LV.lastOk = Date.now();
     liveApply(true);
     if (HIST.nD) { (async () => { if (HIST.dates[HIST.nD - 1] < lastDoneSession()) await histUpdate(false, true); if (phase === "rth") await histLive(true); })(); }
@@ -3909,6 +3911,7 @@ function liveUI(){
   else if (LV.busy) { cls += " busy"; html = `<span class="ldot"></span>Updating ${LV.stage}${LV.prog ? ` ${LV.prog.done.toLocaleString()}/${LV.prog.total.toLocaleString()}` : "…"}${t ? ` · showing ${t} ET` : ""}`; }
   else if (LV.err) { cls = "chip warn"; html = `<span class="ldot"></span>Live: ${esc(LV.err)}${t ? ` · last good ${t} ET` : ""}`; }
   else if (!F) html = `<span class="ldot"></span>Live · waiting for data`;
+  else if (F.ovn) html = `<span class="ldot"></span>Live · overnight ${t} ET · prices held at the last close until premarket (04:00 ET, ${esc(F.date)})`;   // 7 Dec 2026 OVERNIGHT SESSION GUARD
   else if (!inHours()) html = `<span class="ldot"></span>Live · market closed · showing ${esc(F.date)} to ${t} ET`;
   else html = `<span class="ldot"></span>Live${F.phase === "pm" ? " premarket" : ""} · data to <b>${t} ET</b>${nx ? ` · next ${nx}` : ""}`;
   if (typeof lsChipTxt === "function" && !LV.busy && newsKey()) html += lsChipTxt();   // 9 Nov 2026 LIVE STREAM
@@ -3919,7 +3922,7 @@ function liveDataHTML(){
   if (!LV.cfg.on || !LV.stats || !LV.frame) return "";
   const s = LV.stats, F = LV.frame;
   const chk = s.chk.length >= 5 ? `<br>Check against your CSV (${s.chk.length} names where the CSV and Massive cover the same session): price differs by a median ${median(s.chk.map(x => x.p)).toFixed(2)}%, 30-min 21 EMA by a median ${median(s.chk.map(x => x.e)).toFixed(3)} ADR.` : "";
-  return `<div class="note" style="margin-top:10px"><span class="flag good">Live</span> <b>Massive · ${F.phase === "pm" ? "premarket" : "regular session"} · data to ${hhmm(etMin(F.dataMs - 1) + 1)} ET on ${esc(F.date)}</b> (${typeof lvDelayTxt === "function" ? lvDelayTxt() : "15 min delayed"})${typeof lsStatusHTML === "function" ? ` · ${lsStatusHTML().split("<br>")[0]}` : ""}<br>
+  return `<div class="note" style="margin-top:10px"><span class="flag good">Live</span> <b>Massive · ${F.ovn ? "overnight — prices held at the last close until premarket opens at 04:00 ET" : F.phase === "pm" ? "premarket" : "regular session"} · data to ${hhmm(etMin(F.dataMs - 1) + 1)} ET on ${esc(F.date)}</b> (${typeof lvDelayTxt === "function" ? lvDelayTxt() : "15 min delayed"})${typeof lsStatusHTML === "function" ? ` · ${lsStatusHTML().split("<br>")[0]}` : ""}<br>
     ${s.n.toLocaleString()} names priced${s.miss ? ` · <b>${s.miss} not found on Massive</b> — kept at their CSV values, so their ranks are stale` : ""}${s.noPrice ? ` · ${s.noPrice} with no trade yet today (CSV values kept)` : ""}.<br>
     Your CSV rows: ${s.same} from today's session (averages updated exactly), ${s.prev + s.prevQ} from the last session (rolled forward one day)${s.old ? `, <b>${s.old} older than that — load a fresh export</b>; their averages are approximate` : ""}.
     ${F.phase === "rth" ? `<br>50 SMA rolled to today: ${s.smaRolled + s.same}${s.smaFrozen ? ` · left at the CSV value: ${s.smaFrozen}` : ""}. 30-min bars (30-min 9/21 EMA, trigger bar, reclaim check): ${s.bars} of ${s.barsWanted} names${s.barsFail ? ` · ${s.barsFail} calls failed` : ""}${LV.cfg.bars === "off" ? " (turned off in Settings)" : ""}. Names without bars have no 30-min values and an estimated at-time volume.` : `<br>Premarket: ${s.pmOk} names have a premarket print. Daily averages stay at yesterday's close until 9:30.`}${chk}</div>`;
@@ -20485,7 +20488,8 @@ function lsApply(m){
   if (!LV.cfg.on || !LV.snaps || !LV.frame || LV.busy || !m || !m.dataMs) return false;
   const F = LV.frame;
   if (m.dataMs <= F.dataMs) return false;                       // nothing newer than what's on the board
-  const date = dET(m.dataMs - 1), mm = etMin(m.dataMs - 1) + 1, phase = mm <= 570 ? "pm" : "rth";
+  const SS = typeof lvSessOf === "function" ? lvSessOf(m.dataMs) : null;   // 7 Dec 2026 OVERNIGHT SESSION GUARD
+  const date = SS ? SS.date : dET(m.dataMs - 1), mm = etMin(m.dataMs - 1) + 1, phase = SS ? SS.phase : (mm <= 570 ? "pm" : "rth");
   if (date !== F.date || phase !== F.phase) { liveRefresh(); return false; }   // the open / a new day: the REST refresh sets closes, calendar, drop-offs
   const cf = m.since ? Math.ceil(m.since / 18e5) * 18e5 : Infinity;
   const HL = phase === "rth" && typeof HIST !== "undefined" && HIST.live && HIST.live.date === date && HIST.live.map ? HIST.live : null;
@@ -24252,6 +24256,42 @@ hookOn("tab", "earningsGapWatch", t => { if (t === "watch") pegWatchPaint(); });
 hookOn("all", "earningsGapWatch", ph => { if (ph === "after" && S.snap && $("pegWatchBox")) pegWatchPaint(); });
 </script>
 <script>
+/* =====================================================================
+   OVERNIGHT SESSION GUARD (7 Dec 2026) — TRADING LOGIC (which price Live mode gives the plan between 20:00 ET and midnight).
+   Eugene, 7 Dec 2026 (chat): "anything you reckon needs to change for the board with the move to 23hrs trading?" ·
+   "do the overnight check" · "yes build the guard and publish once it passes".
+   WHY: US exchanges opened an overnight session (about 21:00–04:00 ET) on 6 Dec 2026. Massive's snapshot carries those
+   prints. Live mode called anything after 09:30 ET on a calendar date "regular session", so from 21:00 ET to midnight
+   it took an overnight print as the live price of a session that had already closed (or of a Sunday), rolled the 9 / 21
+   EMAs and the SMAs to it and moved zones, states and the feed. After midnight it already read the same prints as
+   premarket (price held at the last close, the move shown as the premarket move).
+   WHAT IT DOES
+   - lvSessOf(dataMs): the session a Massive data time belongs to. Data after 20:00 ET, or on a day that is not a session
+     (Sunday night, a holiday), belongs to the NEXT session; data up to 04:00 ET on a session day belongs to that day.
+     Both are {phase: "pm", ovn: true}. Everything else is as before (04:00–09:30 ET premarket, later the regular
+     session, after-hours to 20:00 ET included). Used by the two places that set the live frame (the REST refresh and
+     the stream commit); both fall back to the old rule if this script is missing.
+   - In an overnight frame no print is taken as a price: every name stays at the close of the last session (the
+     premarket path with no premarket print), so the averages are not rolled and nothing reads a regular session.
+     lvPmPrint(t): a minute print is a premarket price only from 04:00 ET (before: any print dated the session's day,
+     which from 6 Dec 2026 includes 00:00–04:00 overnight prints). From 04:00 ET premarket works exactly as before.
+   - Fail closed: in an overnight frame the refresh stops with a message, changing nothing, when Massive has no closes
+     yet for the session that just ended (it never holds prices at an older close).
+   - ON SCREEN: the Live chip and the Live note say "overnight" and that prices are held at the last close.
+   Never changes: anything from 04:00 to 20:00 ET on a session day; any rule, check, level, stop, list rule or feed
+   column; the stored price history (Live mode writes today's bar only in the regular session). Storage: none.
+   Self-check: none added (no new derived number — it picks the session, the maths is the premarket path's).
+   Test: tools/board-overnight-test.js. No hook, no override.
+   ===================================================================== */
+function lvSessOf(dataMs){
+  const d0 = dET(dataMs - 1), m0 = etMin(dataMs - 1) + 1;
+  if (!isSess(d0) || m0 > 1200) return {date: nextSess(d0), phase: "pm", ovn: true};
+  if (m0 <= 240) return {date: d0, phase: "pm", ovn: true};
+  return {date: d0, phase: m0 <= 570 ? "pm" : "rth", ovn: false};
+}
+const lvPmPrint = t => etMin(t) >= 240;
+</script>
+<script>
 "use strict";
 /* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
@@ -24264,7 +24304,7 @@ hookOn("all", "earningsGapWatch", ph => { if (ph === "after" && S.snap && $("peg
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-07", n: 1, what: "Earnings gap pullback card grouped by buy spot (display only, on trial)"};
+const BOARD_VER = {date: "2026-12-07", n: 2, what: "Live mode: overnight prints (20:00 to 04:00 New York time) no longer move prices; the board holds the last close (trading logic)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
