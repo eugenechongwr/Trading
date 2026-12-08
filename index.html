@@ -1338,7 +1338,7 @@ for (const m of ["setItem", "removeItem", "clear"]) { const f = Storage.prototyp
 window.addEventListener("storage", () => { store._c.clear(); store._g++; });
 // Hook points (BOARD HOOKS script, 28 Oct; moved up here 31 Oct so every section can use them — the installers that call
 // hookRun stay in BOARD HOOKS). Hooks run in the order they were added (= file order), each in its own try/catch.
-const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: [], panelBuild: [], all: [], flags: [], snap: [], tabBefore: [], drawerBlocks: [], drawerShown: [], hist: [], settings: [], cols: [], s61Card: [], watchPage: [], envLine: [], popWin: []};   // 7 Nov 2026: "map" = MAP import (phase "parse" | "apply" | "html"; called in place in mapParse / mapApply / mapImpHTML — MAP · FP / FS PAPER LINES; 12 Nov 2026: + phase "check" in mapCheck — MAP v4.11 SYNC); 9 Nov 2026: "popWin" (d, view) = the chart window after every data write (end of popAfter, hookRun) — CHART WINDOW LAYOUT + DATA ONLY
+const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: [], panelBuild: [], all: [], flags: [], snap: [], tabBefore: [], drawerBlocks: [], drawerShown: [], hist: [], settings: [], cols: [], s61Card: [], watchPage: [], envLine: [], popWin: [], indexTrend: [], mapPage: []};   // 7 Nov 2026: "map" = MAP import (phase "parse" | "apply" | "html"; called in place in mapParse / mapApply / mapImpHTML — MAP · FP / FS PAPER LINES; 12 Nov 2026: + phase "check" in mapCheck — MAP v4.11 SYNC); 9 Nov 2026: "popWin" (d, view) = the chart window after every data write (end of popAfter, hookRun) — CHART WINDOW LAYOUT + DATA ONLY
 // 8 Nov 2026 (TIDY-UP, structure only): in-place points that replace chains of function wrappers, run with hookEach (below):
 //   "panelBuild" (r, want) — steps of the ticker panel build, at the end of tpBuild (were 6 tpBuild wrappers)
 //   "all" (phase "before" | "after") — around the redraw in renderAll (were 8 renderAll wrappers)
@@ -1357,6 +1357,10 @@ const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: 
 //   out (the 20-session validation forces the ruling list settings there; no wrapper)
 // 14 Nov 2026 (GROUP PANEL · ADR % AND $ VOLUME, display only): "groupDrawer" (g) — at the end of the base groupDrawer, after
 //   the group panel's table is drawn (no wrapper)
+// 8 Dec 2026 (INDEX TREND · SWING STRUCTURE, display only): "indexTrend" (sel) — at the end of itPaint, after the Index trend
+//   page and its chart are drawn (no wrapper)
+// 8 Dec 2026 (LEADERS MAP · DAILY × WEEKLY VIEW, display only): "mapPage" () — when renderMap has finished, after the
+//   "My lists only" redraw (try / finally in that wrapper, MY LISTS ON THE MAP; no new wrapper)
 // 3 Nov (display only): sort keys a Table can sort on that aren't one of its own columns — {key: row => value}; a value of
 // null always sorts last. Used by the Ext. hours column (it's added after each draw, so it isn't in COLS).
 const TBL_XSORT = {};
@@ -10117,7 +10121,7 @@ function mlDraw(svg, legendEl, subEl){
 }
 const mlMine = () => { try { return !!store.get("adrb.mapMine", 0); } catch (e) { return false; } };
 const _renderMapML = renderMap;
-renderMap = function(){
+renderMap = function(){ try {   // 8 Dec 2026: try / finally only so the "mapPage" hook point runs after every draw (BOARD HOOKS)
   _renderMapML();
   const ctl = $("mapCtl");
   if (ctl && !$("mMine")) {
@@ -10131,7 +10135,7 @@ renderMap = function(){
   const by = {}; all.forEach(e => (by[e.src] = by[e.src] || []).push(e));
   $("stateClusters").innerHTML = Object.keys(by).length ? Object.entries(by).map(([k, L]) => `<div style="margin-bottom:9px"><b style="font-size:12px"><span class="sw" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${ML_C[k]};margin-right:5px"></span>${esc(ML_N[k] || k)}</b> <span class="small dim">${L.length}</span><div>${L.map(e => tkChip(e.r, ecsName(e.r))).join("")}</div></div>`).join("") : `<div class="empty">Your lists are empty.</div>`;
   if ($("clSub")) $("clSub").textContent = "My lists only — your names by list, with each one's location";
-};
+} finally { hookRun("mapPage"); } };
 const mlView = () => { try { return store.get("adrb.wlView", "list") === "map" ? "map" : "list"; } catch (e) { return "list"; } };
 // 8 Nov 2026 (TIDY-UP, structure only): was a renderWatch wrapper — now a "watchPage" hook (BOARD HOOKS), same code, same order
 hookOn("watchPage", "listMapView", () => {
@@ -17183,6 +17187,7 @@ function itPaint(){
   const sel = itSel();
   $("itHead").innerHTML = itHeadHTML(); $("itGrid").innerHTML = itGridHTML(sel); $("itRead").innerHTML = itReadHTML(sel);
   itChart(sel);
+  hookRun("indexTrend", sel);   // 8 Dec 2026: hook point (BOARD HOOKS) — INDEX TREND · SWING STRUCTURE adds its cards, tile tags and chart lines here
   if (typeof afterTab === "function") afterTab("itrend");
 }
 function renderIndexTrend(){ itPaint(); if (!IT.busy) itRestore().then(() => { if (S.ui.tab === "itrend") itPaint(); return itLoad(); }).catch(e => console.warn("index trend", e)); }
@@ -24294,6 +24299,312 @@ const lvPmPrint = t => etMin(t) >= 240;
 <script>
 "use strict";
 /* =====================================================================
+   INDEX TREND · SWING STRUCTURE, PERFORMANCE, AROUND THE MARKET (8 Dec 2026) — DISPLAY ONLY. On a 2-week trial
+   (docs/trials.md). Eugene (chat, 8 Dec 2026), on a market dashboard with a "Structure" panel: "On the board. Do you
+   think you can add structure into it. For the index and etf page. As per this screenshot. If you identify any useful
+   item that can make the index etf page better. Incorporate it as well." → plan given → "Go on four item".
+   Four additions to the Index trend page, all read from the bars the page already holds (itBars: the stored Massive
+   history + the board's own price history). NO new Massive call, NO storage key.
+   1. "Swing structure" card for the selected ETF (between the read and the chart). A swing high = a session whose high
+      is above the highs of the ITX_N (5) sessions before it and not below the highs of the 5 after it; a swing low is
+      the mirror on the lows. 5 each side is the pivot MAP's index location note already uses (MAP §1.1a "daily swing
+      pivot (5 bars each side)"), so the two cannot disagree on what a swing is. A swing is only known 5 sessions after
+      it prints. Swings alternate (two highs with no swing low between them keep the higher one; two lows the lower).
+      Each is tagged against the swing of the same kind before it: higher high / lower high, higher low / lower low.
+      The read = the last swing high's tag + the last swing low's tag. Also: the last swing high and low with the
+      distance from the latest close, and how many sessions the close has sat inside / over / under that range.
+      The word "Structure" alone already means Lead / Repairing / Cooling / Lag on the board (STRUCTURE LABELS), so this
+      is always "Swing structure".
+   2. The same tag on every tile of the picker (and "under swing low" / "over swing high" when the close has left the range).
+   3. Performance strip above the read: the latest session, week / month / year to date (against the last close before
+      each began) and the distance from the highest high of the last ITX_YEAR (252) sessions.
+   4. "Around the market" card under the header: dollar (UUP), credit (HYG ÷ IEF), growth vs value (IWF ÷ IWD) and
+      volatility (VIXY), each against its own 21-day and 10-week lines with the page's own maths (itCalc on the closes).
+      These ETFs are in ETF_GROUPS already. VIXY is a VIX-futures fund that decays — labelled as such, never "the VIX".
+      The Market page's macro checklist reads similar ratios against the 50-day, so the two can differ; the card says so.
+   Also on the chart: the last swing high and low as two dashed lines.
+   NEVER CHANGES: MAP's call, the tape read, the four situations, any stretch score, level, row value, list, rank,
+   size, plan line, feed column, Board-log record or snapshot. Not a Notion rule — a cross-check only.
+   Hook: "indexTrend" (new point, BOARD HOOKS list; run in place at the end of itPaint — no override). Storage: none.
+   Test: tools/board-index-structure-test.js (swings, tags, performance and the four market reads recomputed separately).
+   ===================================================================== */
+const ITX_N = 5, ITX_SHOW = 7, ITX_YEAR = 252, ITX_SPARK = 60;
+const ITX_LAB = {HH: "higher high", LH: "lower high", HL: "higher low", LL: "lower low"};
+const ITX_READ = {
+  "HH·HL": {t: "Higher highs · higher lows", tone: "up", d: "Each swing high and swing low is above the one before — the shape of an uptrend."},
+  "LH·LL": {t: "Lower highs · lower lows", tone: "dn", d: "Each swing high and swing low is under the one before — the shape of a downtrend."},
+  "HH·LL": {t: "Higher highs · lower lows", tone: "mix", d: "The swings are getting wider in both directions — no clean trend."},
+  "LH·HL": {t: "Lower highs · higher lows", tone: "mix", d: "The swings are tightening into a narrower range — no trend until one side breaks."}
+};
+const ITX_AROUND = [
+  {id: "usd", name: "Dollar", a: "UUP", on: "Dollar rising", off: "Dollar falling", good: "off", why: "A rising dollar usually tightens conditions for stocks; a falling one loosens them."},
+  {id: "credit", name: "Credit", a: "HYG", b: "IEF", on: "Credit firm", off: "Credit weakening", good: "on", why: "High-yield bonds against Treasuries. Falling = lenders are getting more careful."},
+  {id: "growth", name: "Growth vs value", a: "IWF", b: "IWD", on: "Growth leading", off: "Growth lagging", good: "on", why: "Growth stocks against value stocks. Growth lagging is a harder tape for momentum names."},
+  {id: "vol", name: "Volatility", a: "VIXY", on: "Volatility rising", off: "Volatility falling", good: "off", why: "VIXY is a VIX-futures fund that loses value over time — it is not the VIX itself. It sits under its lines most of the time, so a move over them is the thing to notice."}
+];
+const ITX = {cache: new Map(), pair: new Map()};
+
+/* ---------- maths (pure) ---------- */
+// highs / lows oldest first → the alternating swings [{k: "H" | "L", t, p, lab}] (lab null for the first of each kind)
+function itxSwings(h, l, n = ITX_N){
+  const N = h.length, zig = [];
+  const add = (k, t, p) => { const z = zig[zig.length - 1];
+    if (!z || z.k !== k) zig.push({k, t, p, lab: null});
+    else if (k === "H" ? p > z.p : p < z.p) zig[zig.length - 1] = {k, t, p, lab: null}; };
+  for (let t = n; t < N - n; t++) {
+    let isH = fin(h[t]), isL = fin(l[t]);
+    for (let k = 1; k <= n && (isH || isL); k++) {
+      if (isH && !(h[t] > h[t - k] && h[t] >= h[t + k])) isH = false;
+      if (isL && !(l[t] < l[t - k] && l[t] <= l[t + k])) isL = false;
+    }
+    if (isH && isL) { const z = zig[zig.length - 1]; if (z && z.k === "L") { add("L", t, l[t]); add("H", t, h[t]); } else { add("H", t, h[t]); add("L", t, l[t]); } }
+    else if (isH) add("H", t, h[t]); else if (isL) add("L", t, l[t]);
+  }
+  let pH = null, pL = null;
+  for (const z of zig) { if (z.k === "H") { z.lab = pH == null ? null : z.p > pH ? "HH" : "LH"; pH = z.p; } else { z.lab = pL == null ? null : z.p > pL ? "HL" : "LL"; pL = z.p; } }
+  return zig;
+}
+// bars {d, h, l, c} → the swing read
+function itxRead(B){
+  const n = B.c.length, L = n - 1; if (n < 2 * ITX_N + 2) return null;
+  const zig = itxSwings(B.h, B.l), c = B.c[L];
+  let hi = null, lo = null; for (let k = zig.length - 1; k >= 0 && (!hi || !lo); k--) { if (zig[k].k === "H" && !hi) hi = zig[k]; if (zig[k].k === "L" && !lo) lo = zig[k]; }
+  const code = hi && lo && hi.lab && lo.lab ? hi.lab + "·" + lo.lab : null;
+  let pos = null, posN = 0;
+  if (hi && lo && fin(c)) { const P = x => x > hi.p ? "above" : x < lo.p ? "below" : "in"; pos = P(c); for (let t = L, from = Math.max(hi.t, lo.t) + 1; t >= from && P(B.c[t]) === pos; t--) posN++; }
+  return {zig, hi, lo, code, tone: code ? ITX_READ[code].tone : null, pos, posN, c, L, d: B.d};
+}
+// bars → latest session, week / month / year to date, distance from the highest high of the last ITX_YEAR sessions (all in %)
+function itxPerf(B){
+  const n = B.c.length, L = n - 1, c = B.c[L], d = B.d; if (n < 2 || !fin(c)) return null;
+  const pct = b => fin(b) && b > 0 ? (c / b - 1) * 100 : NaN;
+  const before = same => { let t = L; while (t > 0 && same(d[t - 1])) t--; return t > 0 ? B.c[t - 1] : NaN; };   // the last close before this week / month / year began
+  const wk = weekKey(d[L]), mo = d[L].slice(0, 7), yr = d[L].slice(0, 4);
+  let hi = -Infinity, ht = -1; for (let t = Math.max(0, n - ITX_YEAR); t < n; t++) if (fin(B.h[t]) && B.h[t] >= hi) { hi = B.h[t]; ht = t; }
+  return {day: pct(B.c[L - 1]), week: pct(before(x => weekKey(x) === wk)), month: pct(before(x => x.slice(0, 7) === mo)), year: pct(before(x => x.slice(0, 4) === yr)),
+    hi: ht >= 0 ? hi : NaN, hiD: ht >= 0 ? d[ht] : null, hiAgo: ht >= 0 ? L - ht : null, off: ht >= 0 ? pct(hi) : NaN, span: Math.min(n, ITX_YEAR)};
+}
+function itxOf(sym){
+  const B = itBars(sym); if (!B || !B.c.length) return null;
+  const key = `${B.d.length}|${B.d[B.d.length - 1]}|${B.c[B.c.length - 1]}`, h = ITX.cache.get(sym);
+  if (h && h.key === key) return h.v;
+  const v = {s: itxRead(B), p: itxPerf(B), today: !!B.today, last: B.d[B.d.length - 1]}; ITX.cache.set(sym, {key, v}); return v;
+}
+// one "Around the market" line: the ETF's closes (or a ÷ b on the days both have) against the 21-day and 10-week lines
+function itxPair(def){
+  const A = itBars(def.a), Q = def.b ? itBars(def.b) : null; if (!A || (def.b && !Q)) return null;
+  const key = `${A.d.length}|${A.d[A.d.length - 1]}|${A.c[A.c.length - 1]}|${Q ? Q.d.length + "|" + Q.c[Q.c.length - 1] : ""}`, h = ITX.pair.get(def.id);
+  if (h && h.key === key) return h.v;
+  const m = Q ? new Map(Q.d.map((x, i) => [x, Q.c[i]])) : null, d = [], c = [];
+  A.d.forEach((x, i) => { const a = A.c[i], b = m ? m.get(x) : 1; if (fin(a) && a > 0 && fin(b) && b > 0) { d.push(x); c.push(a / b); } });
+  let v = {short: true, n: c.length};
+  if (c.length >= 30) { const x = itCalc({d, o: c, h: c, l: c, c}); if (!x.short && x.now.st) v = {st: x.now.st, sinceD: x.sinceD, sinceW: x.sinceW, d, c, last: d[d.length - 1], n: c.length}; }
+  ITX.pair.set(def.id, {key, v}); return v;
+}
+const itxTone = (def, st) => st === "on" ? (def.good === "on" ? "up" : "dn") : st === "off" ? (def.good === "off" ? "up" : "dn") : "mix";
+
+/* ---------- view ---------- */
+const itxTag = lab => lab ? `<b class="itxt ${lab === "HH" || lab === "HL" ? "up" : "dn"}" title="${ITX_LAB[lab]}">${lab}</b>` : `<b class="itxt mix" title="the first swing of its kind in the stored history">—</b>`;
+function itxTileHTML(sym){
+  const v = itxOf(sym), s = v && v.s; if (!s || !s.code) return "";
+  const r = ITX_READ[s.code];
+  return `<span class="ln itxl" title="${esc(`Swing structure: ${r.t.toLowerCase()}${s.pos === "below" ? " · the close is under the last swing low" : s.pos === "above" ? " · the close is over the last swing high" : ""}`)}"><span class="itxt ${r.tone}">${s.hi.lab} · ${s.lo.lab}</span>${s.pos === "below" ? `<span class="itxt dn">under swing low</span>` : s.pos === "above" ? `<span class="itxt up">over swing high</span>` : ""}</span>`;
+}
+function itxPerfHTML(sym){
+  const v = itxOf(sym), p = v && v.p; if (!p) return "";
+  const box = (k, x, sub) => `<div><div class="k">${k}</div><div class="v ${fin(x) ? cls(x) : "dim"}">${fin(x) ? itSg(x, 2) + "%" : "—"}</div>${sub ? `<div class="small">${sub}</div>` : ""}</div>`;
+  return `<div class="itxp" id="itxPerf">${box(v.today ? "Today so far" : "Last session", p.day)}${box("Week to date", p.week)}${box("Month to date", p.month)}${box("Year to date", p.year)}`
+    + box(p.span >= ITX_YEAR ? "From the 1-year high" : `From the high of the last ${p.span} sessions`, p.off, fin(p.hi) ? `high ${itPx(p.hi)} · ${esc(itDt(p.hiD))} · ${p.hiAgo === 0 ? "today" : p.hiAgo + (p.hiAgo === 1 ? " session ago" : " sessions ago")}` : "") + `</div>`;
+}
+// the last swings as a zigzag, with the last swing high / low as dashed lines and the latest close as the open end
+function itxSketch(s){
+  const Z = s.zig.slice(-ITX_SHOW); if (Z.length < 2) return "";
+  const W = 420, H = 200, px = 26, py = 26, t0 = Z[0].t, t1 = Math.max(s.L, t0 + 1);
+  const ps = Z.map(z => z.p).concat(fin(s.c) ? [s.c] : []), mn = Math.min(...ps), mx = Math.max(...ps), sp = mx - mn || 1;
+  const X = t => px + (t - t0) / (t1 - t0) * (W - 2 * px), Y = p => py + (mx - p) / sp * (H - 2 * py);
+  const line = Z.map(z => `${X(z.t).toFixed(1)},${Y(z.p).toFixed(1)}`).join(" "), last = Z[Z.length - 1];
+  const lv = (z, c) => z ? `<line x1="${px}" x2="${W - px}" y1="${Y(z.p).toFixed(1)}" y2="${Y(z.p).toFixed(1)}" stroke="${c}" stroke-width="1" stroke-dasharray="4 3"/>` : "";
+  const inView = z => z && z.t >= t0;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="the last swings as a zigzag">
+    ${inView(s.hi) ? lv(s.hi, "var(--it-on)") : ""}${inView(s.lo) ? lv(s.lo, "var(--it-off)") : ""}
+    <polyline points="${line}" fill="none" stroke="var(--ink)" stroke-width="1.8" stroke-linejoin="round"/>
+    ${fin(s.c) ? `<line x1="${X(last.t).toFixed(1)}" y1="${Y(last.p).toFixed(1)}" x2="${X(s.L).toFixed(1)}" y2="${Y(s.c).toFixed(1)}" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="2 3"/><circle cx="${X(s.L).toFixed(1)}" cy="${Y(s.c).toFixed(1)}" r="3.2" fill="var(--ink)"/>` : ""}
+    ${Z.map(z => `<text x="${X(z.t).toFixed(1)}" y="${(Y(z.p) + (z.k === "H" ? -7 : 15)).toFixed(1)}" font-size="10.5" font-weight="700" text-anchor="middle" fill="${!z.lab ? "var(--ink-3)" : z.lab === "HH" || z.lab === "HL" ? "var(--it-on)" : "var(--it-off)"}">${z.lab || (z.k === "H" ? "high" : "low")}</text>`).join("")}
+  </svg>`;
+}
+function itxCardHTML(sym){
+  const v = itxOf(sym), s = v && v.s;
+  const hd = `<div class="hd" style="padding:0 0 4px"><h2>Swing structure</h2><span class="sub">a swing = a high or low with ${ITX_N} sessions each side (the pivot MAP's index location note uses) · known ${ITX_N} sessions after it prints</span></div>`;
+  if (!s || !s.hi || !s.lo) return `<div class="card itcard" id="itxCard">${hd}<div class="empty">Not enough price history for ${esc(sym)} to mark a swing high and a swing low yet.</div></div>`;
+  const r = s.code ? ITX_READ[s.code] : null, Z = s.zig.slice(-ITX_SHOW);
+  const from = z => { const p = (z.p / s.c - 1) * 100; return fin(p) ? `${itSg(p, 1)}% from ${v.today ? "the price now" : "the last close"}` : ""; };
+  const posTxt = s.pos === "below" ? `<b class="neg">The close is under the last swing low</b> (${itPx(s.lo.p)}) — ${s.posN} session${s.posN === 1 ? "" : "s"} running. That is a break of the last range to the downside.`
+    : s.pos === "above" ? `<b class="pos">The close is over the last swing high</b> (${itPx(s.hi.p)}) — ${s.posN} session${s.posN === 1 ? "" : "s"} running. That is a break of the last range to the upside.`
+    : `Inside the last swing range (${itPx(s.lo.p)} to ${itPx(s.hi.p)}) — ${s.posN} session${s.posN === 1 ? "" : "s"} running.`;
+  return `<div class="card itcard" id="itxCard">${hd}<div class="itxg"><div>
+      <div class="itxbig itxt ${r ? r.tone : "mix"}">${r ? r.t.toUpperCase() : "NOT ENOUGH SWINGS YET"}</div>
+      <div>${r ? esc(r.d) : "The stored history holds only one swing high or one swing low so far."}</div>
+      <div style="margin:6px 0">${posTxt}</div>
+      <div class="itxz">${Z.map(z => `<span class="${!z.lab ? "mix" : z.lab === "HH" || z.lab === "HL" ? "up" : "dn"}" title="${esc(`${z.lab ? ITX_LAB[z.lab] : z.k === "H" ? "swing high" : "swing low"} · ${z.k === "H" ? "high" : "low"} ${itPx(z.p)} on ${s.d[z.t]}`)}">${itxTag(z.lab)}<b>${itPx(z.p)}</b><i>${esc(itDt(s.d[z.t]))}</i></span>`).join("")}</div>
+      <div class="itbx"><div><div class="k">Last swing high</div><div class="v">${itPx(s.hi.p)}</div><div class="small">${from(s.hi)} · ${esc(itDt(s.d[s.hi.t]))}</div></div>
+        <div><div class="k">Last swing low</div><div class="v">${itPx(s.lo.p)}</div><div class="small">${from(s.lo)} · ${esc(itDt(s.d[s.lo.t]))}</div></div></div>
+      <div class="small" style="margin-top:6px">The newest turn can be missing: a swing needs ${ITX_N} sessions after it before it counts. A read of the shape only — it changes no list, size or MAP's call.</div>
+    </div><div>${itxSketch(s)}<div class="small">The last ${Z.length} swings, oldest on the left. Dashed lines: the last swing high (green) and low (red). The dot is ${v.today ? "the price now" : "the last close"}.</div></div></div></div>`;
+}
+function itxAroundHTML(){
+  const R = ITX_AROUND.map(def => ({def, v: itxPair(def)}));
+  const tone = R.map(x => x.v && !x.v.short ? itxTone(x.def, x.v.st) : null), cnt = k => tone.filter(t => t === k).length, known = tone.filter(Boolean).length;
+  const spark = (c, t) => { const a = c.slice(-ITX_SPARK), mn = Math.min(...a), mx = Math.max(...a), sp = mx - mn || 1;
+    return `<svg viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--itx-${t})" stroke-width="1.6" points="${a.map((y, i) => `${(i / Math.max(1, a.length - 1) * 120).toFixed(1)},${(27 - (y - mn) / sp * 24).toFixed(1)}`).join(" ")}"/></svg>`; };
+  const tile = ({def, v}, i) => { const sym = def.b ? `${def.a} ÷ ${def.b}` : def.a;
+    if (!v || v.short) return `<div class="itxa mix" title="${esc(def.why)}"><div class="k">${esc(def.name)} · ${esc(sym)}</div><div class="v dim">no reading</div><div class="small">${v ? `only ${v.n} sessions stored` : "not in the price history — load the ETF file and the price history, or switch on + every ETF group once"}</div></div>`;
+    const t = tone[i], lab = v.st === "on" ? def.on : v.st === "off" ? def.off : "Mixed", ln = (n, o) => o ? `${n}: ${o.up ? "above" : "below"} · day ${o.n}` : `${n}: —`;
+    return `<div class="itxa ${t}" title="${esc(def.why)}"><div class="k">${esc(def.name)} · ${esc(sym)}</div><div class="itxar"><div><div class="v itxt ${t}">${esc(lab)}</div><div class="small">${esc(ln("21-day", v.sinceD))}<br>${esc(ln("10-week", v.sinceW))}</div></div>${spark(v.c, t)}</div></div>`; };
+  const sum = known ? `<b class="${cnt("dn") > cnt("up") ? "neg" : ""}">${cnt("dn")} of ${known}</b> leaning against stocks · <b>${cnt("up")}</b> in favour · <b>${cnt("mix")}</b> mixed` : "No reading yet";
+  return `<div class="hd"><h2>Around the market</h2><span class="sub">dollar, credit, growth vs value and volatility, each against its own 21-day and 10-week line · context only — MAP makes the market call</span></div>
+    <div class="bd"><div class="small" style="margin-bottom:6px">${sum}. Both lines above or both below gives the label; one of each is "Mixed". The Market page's checklist reads similar ratios against the 50-day, so the two can differ. Hover a tile for what it means.</div><div class="itxar4">${R.map(tile).join("")}</div></div>`;
+}
+// the last swing high / low as dashed lines on the Index trend chart
+function itxChartLines(sym){
+  const LW = window.LightweightCharts, v = itxOf(sym), x = itGet(sym), s = v && v.s; if (!IT.chart || !LW || !s || !x || x.short) return;
+  const t0 = x.st.findIndex(Boolean), css = getComputedStyle($("tab-itrend")), col = (k, f) => css.getPropertyValue(k).trim() || f; if (t0 < 0) return;
+  for (const [z, c, title] of [[s.hi, col("--good", "#0ca30c"), "swing high"], [s.lo, col("--crit", "#d03b3b"), "swing low"]]) {
+    if (!z) continue; const a = Math.max(z.t, t0); if (a >= s.L) continue;
+    IT.chart.addSeries(LW.LineSeries, {color: c, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title}).setData([{time: s.d[a], value: z.p}, {time: s.d[s.L], value: z.p}]);
+  }
+}
+function itxPaint(sel){
+  const ar = $("itxAround"); if (ar) ar.innerHTML = itxAroundHTML();
+  document.querySelectorAll("#itGrid .itt[data-itsel]").forEach(b => { if (!b.querySelector(".itxl")) b.insertAdjacentHTML("beforeend", itxTileHTML(b.dataset.itsel)); });
+  const sub = document.querySelector("#itGrid .hd .sub"); if (sub && !sub.querySelector(".itxk")) sub.insertAdjacentHTML("beforeend", `<span class="itxk"> · HH / HL / LH / LL = higher high, higher low, lower high, lower low (swing structure)</span>`);
+  const rd = $("itRead"), row = rd && rd.querySelector(".itr"); if (!row || $("itxCard")) return;
+  row.insertAdjacentHTML("beforebegin", itxPerfHTML(sel)); row.insertAdjacentHTML("afterend", itxCardHTML(sel));
+  const key = rd.querySelector(".itkey"); if (key) key.insertAdjacentHTML("beforeend", `<span><i style="background:repeating-linear-gradient(90deg,var(--it-on) 0 4px,transparent 4px 7px)"></i>last swing high</span><span><i style="background:repeating-linear-gradient(90deg,var(--it-off) 0 4px,transparent 4px 7px)"></i>last swing low</span>`);
+  try { itxChartLines(sel); } catch (e) { console.warn("swing lines", e); }
+}
+if ($("itHead") && !$("itxAround")) $("itHead").insertAdjacentHTML("afterend", `<div class="card g1" id="itxAround"></div>`);
+hookOn("indexTrend", "swingStructure", sel => itxPaint(sel));
+document.head.insertAdjacentHTML("beforeend", `<style>#tab-itrend{--itx-up:var(--good);--itx-dn:var(--crit);--itx-mix:var(--ink-3)}
+.itxt.up{color:var(--itx-up)}.itxt.dn{color:var(--itx-dn)}.itxt.mix{color:var(--ink-2)}
+.itt .itxl{font-size:10.5px;gap:0 6px}.itt .itxl .itxt{font-weight:650}
+.itxp{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;margin-bottom:12px}
+.itxp>div{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;min-width:0}
+.itxp .k,.itxa .k{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-3)}.itxp .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.itxg{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px;align-items:start}.itxg svg{width:100%;height:auto;display:block}
+.itxbig{font-size:22px;font-weight:700;line-height:1.15;margin:2px 0 4px}
+.itxz{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.itxz>span{display:flex;flex-direction:column;align-items:center;min-width:52px;border:1px solid var(--line-strong);border-radius:6px;padding:3px 7px;font-size:11px;font-family:var(--mono);background:var(--surface)}
+.itxz>span.up{border-color:var(--itx-up)}.itxz>span.dn{border-color:var(--itx-dn)}.itxz i{font-style:normal;color:var(--ink-3);font-size:10px}
+.itxar4{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+.itxa{border:1px solid var(--line);border-left:4px solid var(--line-strong);border-radius:8px;padding:6px 10px;background:var(--surface);min-width:0}
+.itxa.up{border-left-color:var(--itx-up)}.itxa.dn{border-left-color:var(--itx-dn)}.itxa .v{font-size:16px;font-weight:700}
+.itxar{display:flex;gap:8px;align-items:center;justify-content:space-between}.itxar svg{width:120px;max-width:45%;height:30px;flex:none}
+@media (max-width:1100px){.itxg{grid-template-columns:1fr}}</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   LEADERS MAP · DAILY × WEEKLY VIEW (8 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene (chat, 8 Dec 2026), on a "Where is each leader?" chart that plots each name's weekly stretch against its
+   daily stretch: asked whether his filters hide leaders → answer: no, the names are on the board, judged by Entry
+   Check → offered this layout as a switch on the Leaders map → "Ok yes a switch on trial".
+   - A "View" switch in the Leaders map controls: Entry Check (the map as it was, the default) · Daily × weekly.
+   - Daily × weekly plots THE SAME NAMES the Entry Check view has just drawn (same filters, same Dots cap, same
+     "My lists only") on two other axes, with the Index trend page's own maths (itCalc on the board's stored bars):
+     across = (close − daily 21 EMA) ÷ ATR14; up = (close − 10-week SMA) ÷ weekly ATR14. NOTE these are in ATR, not
+     the ADR the Entry Check view uses.
+   - Seven places, best first (MDW_ST), from three cut-offs (MDW): the 21-day band = −0.5 to +1 ATR around the 21 EMA;
+     weekly stretched = more than +4 weekly ATR over the 10-week; under the 10-week = lost the weekly. The cut-offs are
+     the source chart's, kept as this view's DEFAULTS — not a rule in Notion, not Entry Check, not the buy zone.
+     A "†" marks a name inside the box whose 21 EMA and 10-week SMA are not both above where they were 5 sessions ago.
+   - The two cards under the plot follow the view (the seven places; groups by how many names sit in the box).
+   NEVER CHANGES: Entry Check, the buy zone, any location, list, rank, size, plan line, feed column, Board-log record
+   or snapshot; the Entry Check view itself is untouched and is the default. MAP stays the call.
+   Hook: "mapPage" (new point, BOARD HOOKS list; run in place when renderMap has finished, after "My lists only").
+   Storage NEW: adrb.mapView ("dw"; absent = Entry Check). Test: tools/board-map-dw-test.js.
+   ===================================================================== */
+const MDW = {lo: -0.5, hi: 1, wext: 4, rise: 5};
+const MDW_ST = [
+  {k: "band", name: "In the 21-day band · weekly healthy", c: "var(--st1)", d: "Near its 21-day line with the weekly trend intact and not stretched — the box."},
+  {k: "bandx", name: "In the 21-day band · weekly stretched", c: "var(--st2)", d: "Near its 21-day line, but already far above its 10-week line."},
+  {k: "above", name: "Above the 21-day band", c: "var(--st3)", d: "More than +1 ATR over its 21-day line — extended on the daily; a pullback would bring it back to the band."},
+  {k: "ext2", name: "Extended on both", c: "var(--serious)", d: "Far above both its 21-day and its 10-week line."},
+  {k: "under", name: "Under the 21-day", c: "var(--st4)", d: "More than 0.5 ATR under its 21-day line, still above its 10-week line."},
+  {k: "unwind", name: "Unwinding", c: "var(--st7)", d: "Under its 21-day line while still far above its 10-week line — a stretched name coming back in."},
+  {k: "lost", name: "Lost the weekly", c: "var(--crit)", d: "Below its 10-week line."}
+];
+const MDW_BY = Object.fromEntries(MDW_ST.map(s => [s.k, s]));
+const MDWC = new Map();
+const mdwOn = () => { try { return store.get("adrb.mapView", "") === "dw"; } catch (e) { return false; } };
+// PURE. daily stretch (ATR), weekly stretch (weekly ATR) → one of the seven places
+function mdwState(x, y){
+  if (!fin(x) || !fin(y)) return null;
+  if (y < 0) return "lost";
+  const st = y > MDW.wext;
+  return x < MDW.lo ? (st ? "unwind" : "under") : x > MDW.hi ? (st ? "ext2" : "above") : (st ? "bandx" : "band");
+}
+// one name from the board's stored bars (the finished run of bars at the end — a gap or a late listing starts it afresh)
+function mdwOf(sym){
+  const b = typeof dssBars === "function" ? dssBars(sym) : null; if (!b || !b.n) return null;
+  const key = `${b.n}|${b.dates[b.n - 1]}|${b.c[b.n - 1]}`, h = MDWC.get(sym); if (h && h.key === key) return h.v;
+  let a = b.n; while (a > 0 && fin(b.c[a - 1]) && fin(b.h[a - 1]) && fin(b.l[a - 1])) a--;
+  const sl = q => Array.from(q).slice(a, b.n), B = {d: b.dates.slice(a, b.n), o: sl(b.c), h: sl(b.h), l: sl(b.l), c: sl(b.c)};
+  let v = null;
+  if (B.c.length >= 30) { const x = itCalc(B), L = x.L;
+    if (!x.short && fin(x.now.dD) && fin(x.now.dW)) { const k = L - MDW.rise;
+      v = {x: x.now.dD, y: x.now.dW, st: mdwState(x.now.dD, x.now.dW), rising: k >= 0 && fin(x.e21[k]) && fin(x.s10[k]) ? x.e21[L] > x.e21[k] && x.s10[L] > x.s10[k] : null, e21: x.now.e21, s10: x.now.s10, n: B.c.length}; } }
+  MDWC.set(sym, {key, v}); return v;
+}
+function mdwSwitch(){
+  const ctl = $("mapCtl"); if (!ctl || $("mView")) return;
+  ctl.insertAdjacentHTML("afterbegin", `<div class="grp" title="Two ways to lay out the same names. Entry Check is the board's own read; Daily × weekly is a second look and changes nothing"><span class="lbl">View</span><div class="seg" id="mView"><button data-k="ec">Entry Check</button><button data-k="dw">Daily × weekly</button></div></div>`);
+  $("mView").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; try { store.set("adrb.mapView", b.dataset.k === "dw" ? "dw" : null); } catch (x) {} renderMap(); });
+}
+const mdwKeep = (el, txt) => { if (!el) return; if (el.dataset.ec == null) el.dataset.ec = el.textContent; el.textContent = txt; };
+const mdwBack = el => { if (el && el.dataset.ec != null) { el.textContent = el.dataset.ec; delete el.dataset.ec; } };
+function mdwDraw(){
+  mdwSwitch();
+  const on = mdwOn(), seg = $("mView"); if (seg) seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", (b.dataset.k === "dw") === on));
+  const svg = $("mapPlot"), h1 = svg && svg.closest(".card") && svg.closest(".card").querySelector(".hd h2"), sl = $("stateList"), h2 = sl && sl.closest(".card") && sl.closest(".card").querySelector(".hd h2"), cs = $("clSub");
+  if (!on || !svg || !S.snap || !S.has.hist) { mdwBack(h2); if (!(typeof mlMine === "function" && mlMine())) mdwBack(cs); else if (cs) delete cs.dataset.ec; return; }
+  // the names the Entry Check view has just drawn, in its order (strongest RS first)
+  const ids = [...new Set([...svg.querySelectorAll("circle[data-id]")].map(c => c.dataset.id))], mine = typeof mlMine === "function" && mlMine();
+  const all = ids.map(s => { const r = S.rowBySym.get(s); return r ? {r, m: mdwOf(s)} : null; }).filter(Boolean), pts = all.filter(e => e.m && e.m.st), miss = all.filter(e => !e.m || !e.m.st);
+  const cnt = k => pts.filter(e => e.m.st === k).length, by = S.ui.mColor;
+  const col = by === "trend" ? (e => trendColor(e.r.trend)) : by === "gstate" ? (e => gStateColor(e.r.gState)) : (e => MDW_BY[e.m.st].c);
+  scatter(svg, pts, {
+    x: e => e.m.x, y: e => e.m.y, id: e => e.r.sym, color: col, auto: true, xr: [-4, 6], yr: [-3, 9], minX: -1.5, maxX: 3, minY: -1, maxY: 5,
+    zones: [{x0: -4, x1: MDW.lo, y0: -3, y1: 9, fill: "var(--down-soft)", op: .35, label: "Under the 21-day", lc: "var(--st4)"},
+            {x0: MDW.hi, x1: 6, y0: -3, y1: 9, fill: "var(--warn-soft)", op: .45, label: "Above the 21-day band", lc: "var(--st3)"}],
+    box: {x0: MDW.lo, x1: MDW.hi, y0: 0, y1: MDW.wext, label: `21-day band · weekly healthy · ${cnt("band")}`},
+    hlines: [{y: MDW.wext, c: "var(--down)", label: `weekly stretched · +${MDW.wext} ATR`}, {y: 0, c: "var(--ink-3)", label: "10-week SMA"}],
+    xLabel: "← below · DAILY: price vs the 21-day EMA, in ATR · extended →", yLabel: "WEEKLY: vs the 10-week SMA (ATR)",
+    rings: e => [e.r.inPlay ? "solid" : null, e.r.reclaim ? "dash" : null].filter(Boolean),
+    labelIds: (mine ? pts : pts.slice(0, CFG.labels)).map(e => e.r.sym)
+  });
+  const bySym = new Map(pts.map(e => [e.r.sym, e]));
+  attachTips(svg, id => S.rows.find(r => r.sym === id), r => { const e = bySym.get(r.sym); return (e ? `<div class="small"><b>${esc(MDW_BY[e.m.st].name)}</b>${e.m.st === "band" && e.m.rising === false ? " †" : ""}<br>daily ${sg(e.m.x)} ATR from the 21 EMA · weekly ${sg(e.m.y)} ATR from the 10-week</div>` : "") + rowTip(r); }, openDrawer);
+  mdwKeep(h2, "Daily × weekly, best first");
+  $("mapLede").innerHTML = `<b>Daily × weekly view</b> — a second look at the same names; it is not Entry Check and it changes no list, buy zone or size. Across: how far price is from its 21-day EMA, in ATR. Up: how far it is from its 10-week SMA, in weekly ATR (under 0 = below the 10-week). The outlined box is the 21-day band (${MDW.lo} to +${MDW.hi} ATR) with the weekly trend intact and not stretched (0 to +${MDW.wext} ATR). These cut-offs are this view's defaults, not rules. Switch back with View → Entry Check.`;
+  $("mapSub").textContent = `${pts.length} names shown · ${cnt("band")} in the box · ${cnt("above") + cnt("ext2")} above the band · ${cnt("under") + cnt("unwind")} under the 21-day · ${cnt("lost")} below the 10-week${miss.length ? ` · not enough price history: ${miss.slice(0, 12).map(e => e.r.sym).join(", ")}${miss.length > 12 ? ` +${miss.length - 12}` : ""}` : ""}`;
+  const legend = by === "trend" ? [["Lead", "var(--lead)"], ["Mediocre", "var(--med)"], ["Lag", "var(--lag)"]] : by === "gstate" ? ["Leading", "Improving", "Weakening", "Lagging"].map(s => [s, gStateColor(s)]) : MDW_ST.map(s => [s.name, s.c]);
+  $("mapLegend").innerHTML = legend.map(([n, c]) => `<span><span class="sw" style="background:${c}"></span>${n}</span>`).join("") + `<span><span class="sw" style="background:transparent;border:1.5px solid var(--ink)"></span>in play</span><span><span class="sw" style="background:transparent;border:1.5px dashed var(--ink)"></span>reclaim</span><span class="small">· Daily × weekly view — not Entry Check</span>`;
+  const dag = e => e.m.st === "band" && e.m.rising === false ? "†" : "";
+  sl.innerHTML = MDW_ST.map(s => { const m = pts.filter(e => e.m.st === s.k);
+    return `<div class="s" style="--c:${s.c}"><div class="t"><span>${s.name}</span><span>${m.length}</span></div><div class="d">${s.d}</div><div>${m.slice(0, 45).map(e => tkChip(e.r, (e.r.rs ?? "") + dag(e))).join("") || "<span class='dim'>—</span>"}${m.length > 45 ? `<span class="small"> +${m.length - 45} more</span>` : ""}</div></div>`; }).join("")
+    + `<div class="small" style="margin-top:6px">† in the box by position, but its 21-day EMA and 10-week SMA are not both above where they were ${MDW.rise} sessions ago. Number after a ticker is its RS. What Entry Check says about a name is on its row and in its panel — this card does not replace it.</div>`;
+  const gm = {}; pts.forEach(e => (gm[e.r.group] = gm[e.r.group] || []).push(e));
+  const gl = Object.entries(gm).filter(([, a]) => a.length >= 2).map(([n, a]) => ({n, a: a.sort((p, q) => ((p.m.st === "band" ? 0 : 1) - (q.m.st === "band" ? 0 : 1)) || (q.r.rs ?? 0) - (p.r.rs ?? 0)), box: a.filter(e => e.m.st === "band").length}))
+    .sort((p, q) => (q.box - p.box) || (q.a.length - p.a.length)).slice(0, 18), maxN = Math.max(1, ...gl.map(g => g.a.length));
+  $("stateClusters").innerHTML = gl.length ? gl.map(g => `<div style="margin-bottom:9px"><div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:12px;cursor:pointer" data-gopen="${esc(g.n)}">${esc(g.n)}</b><span class="small">${g.box} in the box · ${g.a.length}</span></div>
+      <div class="hbar" style="width:${Math.max(12, g.a.length / maxN * 100)}%;margin:3px 0">${MDW_ST.map(s => { const c = g.a.filter(e => e.m.st === s.k).length; return c ? `<span style="width:${c / g.a.length * 100}%;background:${s.c}" title="${s.name}: ${c}"></span>` : ""; }).join("")}</div>
+      <div>${g.a.slice(0, 8).map(e => tkChip(e.r, e.r.rs ?? "", e.m.st === "band" ? "buy" : "")).join("")}</div></div>`).join("") : `<div class="empty">No group has 2+ names in view.</div>`;
+  mdwKeep(cs, "groups with several names, split by where they sit in the Daily × weekly view · number after a ticker is its RS");
+}
+hookOn("mapPage", "dailyWeekly", () => { try { mdwDraw(); } catch (e) { console.warn("daily × weekly map", e); } });
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -24304,7 +24615,7 @@ const lvPmPrint = t => etMin(t) >= 240;
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-07", n: 2, what: "Live mode: overnight prints (20:00 to 04:00 New York time) no longer move prices; the board holds the last close (trading logic)"};
+const BOARD_VER = {date: "2026-12-08", n: 2, what: "Leaders map: View switch with a Daily × weekly layout of the same names (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
