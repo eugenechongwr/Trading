@@ -22674,9 +22674,10 @@ function valRulesVer(){
   const v = typeof boardVerTxt === "function" ? boardVerTxt() : "v?", h = valHash(valRulesState());
   return valLock().unlocked && valToday() <= VALF.until ? `${v}·UNLOCKED-${h}` : `${v}·${h}`;
 }
-FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch"],   // 2 Dec 2026: + the five Pullback Watch columns (PULLBACK WATCH script, pwFeedCells) — the same entry, so the tail of the feed travels together
-  prep: () => ({rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null}),
-  cells: (o, P) => [valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
+FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch", "Wind Score", "Wind Rank", "Wind Pts", "Liq Pts", "Stage Pts"],   // 8 Dec 2026: + the five Wind order columns (WIND ORDER — SECOND COLUMN script, woFeedCells) — the same entry, so the tail of the feed travels together
+    // 2 Dec 2026: + the five Pullback Watch columns (PULLBACK WATCH script, pwFeedCells) — the same entry, so the tail of the feed travels together
+  prep: () => ({rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null, wo: typeof woFeedPrep === "function" ? woFeedPrep() : null}),
+  cells: (o, P) => [valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""]), ...(typeof woFeedCells === "function" ? woFeedCells(o, P && P.wo) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
 // grey out the list-changing controls while frozen
 const VALF_SEL = '[data-s="wPreset"],[data-w],[data-s="normADR"],[data-s="bench"],[data-s="groupBy"],[data-s="minGroup"],#adrfFloor,#adrfMega,[data-lptol],#thBy button,#thMin';
 function valGrey(root){
@@ -25018,6 +25019,178 @@ hookOn("mapPage", "dailyWeekly", () => { try { mdwDraw(); } catch (e) { console.
 <script>
 "use strict";
 /* =====================================================================
+   THEME WIND — GROUP RANK TAG + THEME BURST (8 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene, 8 Dec 2026, after reading James Muninn's article on how Martin Luk and Qullamaggie pick themes ("Why a hot
+   theme is more important than the setup"): asked whether the list names sit in the leading themes. Claude offered
+   (1) "a group-rank tag beside every name on the lists" and (2) "a theme burst card using the article's three-day rule".
+   Eugene: "go on both".
+   - GROUP RANK TAG: a small "Grp 18" chip after each stock on the Entry Check lists, the MAP lists and focus cards and
+     the held names. The number is the group's rank on 2-week strength among the groups with 3+ names — giAll()'s r2,
+     the very number the feed exports as "Grp Rank 2W" (so the tag, the feed and MAP's page show one number). Green =
+     top fifth, red = bottom third (TW.top / TW.bot — display choices, stated in the hover). "· burst" is added while the
+     group has an active theme burst (below). No rank (fewer than 3 names with history) = no chip.
+   - THEME BURST: the article's fast scan — "at least three liquid stocks (each trading $100 million or more a day) jump
+     4 percent or more within three trading days while sitting above their 21-day moving average". Read here as: 3+ stocks
+     in one board group, each with a 20-session average dollar volume of $100M+ (llDv — the liquid-leader measure), each
+     with a one-day gain of 4%+ (close on close) on one of the same 3 sessions, closing above its own 21-day EMA on that
+     day. Bars: dssBars (split-adjusted, the stock's own bars). Worked out for each of the last TW.look sessions, so a
+     burst shows as "New today", "Day N" (N sessions running) or "Lapsed N sessions ago", with how the burst names have
+     moved since the first day (median). A radar, not a signal: in the article 63 of 90 such bursts went nowhere.
+   - Where: a card on Themes right after Spotlight; the chip on the list pages.
+   - Never changes group strength, group RS, states, rankings, the Entry Check lists or their order, sizes, the feed, the
+     Board log, snapshots or anything MAP reads. Reads giAll(), dssBars(), llDv() only. Needs the price history.
+     Storage: none. Hooks: "tab", "s61Card", "all". No override. Test: tools/board-theme-wind-test.js (separate recompute).
+   ===================================================================== */
+const TW = {min: 3, jump: 4, win: 3, liq: 100e6, ema: 21, look: 10, top: 0.2, bot: 1 / 3};
+const TWC = {key: "", v: null};
+function twDates(){ const ts = todaySource(), d = HIST.dates.slice(-(TW.look + TW.win + 2)); if (ts && ts.date && ts.date !== d[d.length - 1] && ts.get(DSSC.bench)) d.push(ts.date); return d; }
+// one stock: its 4%+ up-days above the 21-day EMA inside the window, and its closes by date
+function twStock(r, D0){
+  const b = dssBars(r.sym); if (!b || b.n < TW.ema + 2) return null;
+  const q = typeof llDv === "function" ? llDv(r.sym) : null; if (!q || !fin(q.dv) || q.dv < TW.liq) return null;
+  const c = b.c, e = PZ.ema(c, TW.ema), J = new Map(), C = new Map();
+  for (let t = b.n - 1; t >= 1 && b.dates[t] >= D0; t--) { C.set(b.dates[t], c[t]); const p = (c[t] / c[t - 1] - 1) * 100; if (p >= TW.jump && fin(e[t]) && c[t] > e[t]) J.set(b.dates[t], p); }
+  return {r, J, C, dv: q.dv};
+}
+function twCompute(){
+  if (!S.has || !S.has.hist || !HIST.nD || !S.groups) return null;
+  const key = dssKey(); if (TWC.key === key) return TWC.v; TWC.key = key; TWC.v = null;
+  const D = twDates(), L = D.length - 1; if (L < TW.win) return null;
+  const out = [];
+  for (const g of S.groups) {
+    const M = g.members.filter(r => !r.etf).map(r => twStock(r, D[0])).filter(x => x && x.J.size); if (M.length < TW.min) continue;
+    // hits[s] = members with a qualifying day in sessions s-win+1 … s
+    const hits = s => M.filter(x => { for (let k = 0; k < TW.win; k++) if (s - k >= 0 && x.J.has(D[s - k])) return true; return false; });
+    const act = D.map((_, s) => s >= L - TW.look + 1 && hits(s).length >= TW.min);
+    let end = L; while (end >= 0 && !act[end]) end--; if (end < 0) continue;
+    let start = end; while (start > 0 && act[start - 1]) start--;
+    const names = new Map();
+    for (let s = start; s <= end; s++) for (const x of hits(s)) { let best = null; for (let k = 0; k < TW.win; k++) { const d = D[s - k], p = d && x.J.get(d); if (p != null && (!best || p > best.p)) best = {d, p}; }
+      const o = names.get(x.r.sym); if (!o || best.p > o.p) names.set(x.r.sym, {x, d: best.d, p: best.p}); }
+    const N = [...names.values()].sort((a, b) => b.p - a.p || (a.x.r.sym < b.x.r.sym ? -1 : 1));
+    const since = median(N.map(o => { const a = o.x.C.get(D[start]), z = o.x.C.get(D[L]); return a > 0 && z > 0 ? (z / a - 1) * 100 : null; }));
+    out.push({g, name: g.name, active: end === L, age: end - start + 1, ago: L - end, first: D[start], last: D[end], names: N.map(o => ({sym: o.x.r.sym, d: o.d, p: o.p, dv: o.x.dv})), since: end > start || end < L ? since : null});
+  }
+  out.sort((a, b) => (a.active ? 0 : 1) - (b.active ? 0 : 1) || (a.active ? a.age - b.age : a.ago - b.ago) || b.names.length - a.names.length || (a.name < b.name ? -1 : 1));
+  TWC.v = {rows: out, by: new Map(out.map(o => [o.name, o])), to: D[L], dates: D};
+  return TWC.v;
+}
+// a stock's group rank on 2-week strength — the feed's "Grp Rank 2W"
+function twRank(sym){
+  const A = typeof giAll === "function" ? giAll() : null, x = A && A.stocks.get(sym); if (!x || !x.g || x.g.r2 == null) return null;
+  if (A._twN == null) A._twN = [...A.groups.values()].filter(g => g.r2 != null).length;
+  const n = A._twN, r = x.g.r2, B = twCompute(), b = B && B.by.get(x.g.name);
+  return {g: x.g, r, n, cls: r <= Math.max(1, Math.ceil(n * TW.top)) ? "top" : r > n - Math.floor(n * TW.bot) ? "low" : "mid", burst: !!(b && b.active)};
+}
+const twRankTip = k => `${k.g.name}: #${k.r} of ${k.n} groups on 2-week strength (the feed's Grp Rank 2W)${fin(k.g.b21) ? ` · ${k.g.b21.toFixed(0)}% of its names above the 21-day EMA` : ""}${k.burst ? " · theme burst active (Themes page)" : ""} · green = top fifth, red = bottom third · a label only — no list or rank uses it`;
+function twTag(root){
+  if (!root || !S.snap) return;
+  root.querySelectorAll("tr[data-sym] td.sym").forEach(td => { if (td.querySelector(".twg")) return; const sym = td.closest("tr").dataset.sym, r = S.rowBySym && S.rowBySym.get(sym); if (!r || r.etf) return;
+    const k = twRank(sym); if (k) td.insertAdjacentHTML("beforeend", ` <span class="twg ${k.cls}" title="${esc(twRankTip(k))}">Grp ${k.r}${k.burst ? " · burst" : ""}</span>`); });
+}
+function twTagAll(){ for (const id of ["s61Box", "dpBox", "homeHeld", "listsBox", "focusBox"]) try { twTag($(id)); } catch (e) { console.error("group rank tag", e); } }
+const twShortD = d => { const m = /^\d{4}-(\d\d)-(\d\d)$/.exec(d || ""); return m ? `${+m[2]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[1] - 1]}` : d || ""; };
+function twCardHTML(){
+  const hd = `<div class="hd"><h2>Theme burst — groups that just woke up</h2><span class="sub">${TW.min}+ names in one group, each trading $${TW.liq / 1e6}M+ a day, each up ${TW.jump}%+ on a day inside the same ${TW.win} sessions and closing above its 21-day EMA that day · last ${TW.look} sessions · a radar, not a signal — most bursts go nowhere</span></div>`;
+  if (!S.has.hist) return hd + `<div class="bd"><div class="empty">Needs the price history (Screens tab → load price history).</div></div>`;
+  const B = twCompute(); if (!B) return hd + `<div class="bd"><div class="empty">Not enough price history yet.</div></div>`;
+  if (!B.rows.length) return hd + `<div class="bd"><div class="empty">No group has had a burst in the last ${TW.look} sessions (to ${esc(twShortD(B.to))}).</div></div>`;
+  const row = o => { const k = twRank(o.names[0].sym), st = o.active ? (o.age === 1 ? `<span class="chip twb new" title="First session the group meets the rule">New today</span>` : `<span class="chip twb on" title="Meets the rule ${o.age} sessions in a row, since ${esc(twShortD(o.first))}">Day ${o.age}</span>`) : `<span class="chip twb off" title="Last met the rule on ${esc(twShortD(o.last))} (ran ${o.age} session${o.age > 1 ? "s" : ""} from ${esc(twShortD(o.first))})">Lapsed ${o.ago} session${o.ago > 1 ? "s" : ""} ago</span>`;
+    return `<div class="gr" data-twb="${esc(o.name)}"><span class="nm" data-gopen="${esc(o.name)}" title="${esc(o.name)} · click to open the group">${esc(o.name)}</span>${st}<span class="twn">${o.names.map(n => `<span class="tk" data-sym="${esc(n.sym)}" title="${esc(`up ${n.p.toFixed(1)}% on ${twShortD(n.d)} · $${money(n.dv)} a day`)}">${esc(n.sym)} <b>+${n.p.toFixed(1)}%</b></span>`).join("")}</span><span class="small tws" title="Median move of these names from the close of the first burst day (${esc(twShortD(o.first))}) to the latest close">${o.since == null ? "—" : `since day 1 ${o.since >= 0 ? "+" : ""}${o.since.toFixed(1)}%`}</span><span class="small twr">${k ? `<span class="twg ${k.cls}" title="${esc(twRankTip(k))}">Grp ${k.r}</span>` : ""}</span></div>`; };
+  const a = B.rows.filter(o => o.active).length;
+  return hd + `<div class="bd">${B.rows.map(row).join("")}<div class="small" style="margin-top:6px">${a} active, ${B.rows.length - a} lapsed · prices to ${esc(twShortD(B.to))} · the % after a ticker is its biggest qualifying day. Young theme = few names, low group rank still rising; crowded = nearly every name already above its 21-day EMA. Click a group or a ticker to open it.</div></div>`;
+}
+hookOn("tab", "themeWind", t => {
+  if (!S.snap) return;
+  if (t === "themes") { let box = $("twCard"); if (!box) { const at = $("spotlight"); if (at) { at.insertAdjacentHTML("afterend", `<div class="card" id="twCard"></div>`); box = $("twCard"); } }
+    if (box) try { box.innerHTML = twCardHTML(); } catch (e) { console.error("theme burst", e); box.innerHTML = `<div class="hd"><h2>Theme burst — groups that just woke up</h2></div><div class="bd"><div class="empty">Couldn't be drawn (error logged).</div></div>`; } }
+  twTagAll();
+});
+hookOn("s61Card", "themeWind", () => { try { twTag($("s61Box")); } catch (e) { console.error("group rank tag", e); } });
+hookOn("all", "themeWind", ph => { if (ph === "after" && S.snap) twTagAll(); });
+document.head.insertAdjacentHTML("beforeend", `<style>
+.twg{display:inline-block;font-size:10.5px;line-height:1.35;padding:0 5px;border-radius:8px;border:1px solid var(--line);color:var(--muted,var(--ink));font-weight:500;white-space:nowrap;vertical-align:1px}
+.twg.top{background:var(--good-soft);color:var(--ink);border-color:transparent}.twg.low{background:var(--down-soft);color:var(--ink);border-color:transparent}
+#twCard .gr{display:grid;grid-template-columns:minmax(120px,1.1fr) auto minmax(0,2.4fr) auto auto;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+#twCard .gr .nm{cursor:pointer;font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#twCard .twn{display:flex;flex-wrap:wrap;gap:3px}#twCard .tk{cursor:pointer}
+.chip.twb{font-size:11px;padding:1px 7px;white-space:nowrap}.chip.twb.new{background:var(--st1);color:#fff}.chip.twb.on{background:var(--good-soft);color:var(--ink)}.chip.twb.off{opacity:.7}
+@media (max-width:1100px){#twCard .gr{grid-template-columns:minmax(0,1fr) auto}#twCard .twn{grid-column:1 / -1}}</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   WIND ORDER — SECOND COLUMN (8 Dec 2026) — TRACKING ONLY until the 14 Dec 2026 validation read. NOT the list order.
+   Eugene, 8 Dec 2026: "i dont want the hard filter, i want a tie breaker. drop the liquidity requirement but tag them.
+   tie breaker is still the liquid names, i only want less liquid ones once we are in the bull market … i need liquidty
+   for better stop outs … i still want the same number of names but a tie breaker sort of more points for in theme name"
+   → "go, give wind a max of 5, second column until 14 dec".
+   A points score for every Ready to trade name (the whole-file list, Late names included), shown beside the board's own
+   order so the two can be compared until the 20-session validation reads out. Nothing is cut and nothing is re-ordered.
+   - Wind 0–5 (−1 for a lagging group): the stock's group in the top fifth on 2-week strength (twRank — the feed's
+     Grp Rank 2W) = 3 · that group also Held 3+ weeks (ghfCompute) or with an active theme burst (twCompute) = +1 · the
+     stock in the stronger half of that group (giAll "Stk Grp Pctl" ≥ 50) = +1. Group in the bottom third = −1. Else 0.
+   - Liquid 0–2: 20-session average dollar volume (llDv) $500M+ = 2 · $200M+ = 1 · under = 0 and tagged "thin".
+     When MAP says Supportive the liquidity points are switched off for every name (never a bonus for a thin name).
+   - Stage 0–2: stage tag (lpOf) EARLY = 2 · MID = 1 · LATE or none = 0.
+   - Wind rank = 1, 2, 3 … by total, highest first; ties keep the board's own order (Ready Rank).
+   - Where: a dashed "Wind #2 · 7 W3 L2 S2" chip after the ticker of every Ready to trade name (Entry Check lists, Daily
+     Plan, MAP lists and focus cards) — a chip, not a table column, so no table gains or moves a column — and five columns
+     at the very end of the Deep Space feed: Wind Score, Wind Rank, Wind Pts, Liq Pts, Stage Pts (blank off the Ready list).
+   - Never changes: Entry Check checks, s61Lists, the Ready to trade order, Ready Rank, Focus A / B, On deck, the Daily
+     Plan, sizes, the frozen validation settings, every older feed column (byte-identical), the ETF feed, the MAP import.
+     The switch of the real order is a separate, later change (Notion first). Storage: none. Hooks: "s61Card", "tab", "all".
+     Feed: woFeedPrep / woFeedCells, called from the feed's last FEED_EXT entry (one guarded in-place edit there, as
+     Pullback Watch). No override. Test: tools/board-wind-order-test.js (separate recompute).
+   ===================================================================== */
+const WO = {grp: 3, add: 1, ldr: 1, low: -1, pct: 50, liqHi: 500e6, liqMid: 200e6, early: 2, mid: 1, until: "2026-12-14"};
+const WOC = {key: "", v: null};
+function woParts(s){
+  const sym = s.r.sym, k = twRank(sym), A = typeof giAll === "function" ? giAll() : null, gx = A && A.stocks.get(sym);
+  let wind = 0; const why = [];
+  if (k && k.cls === "top") { wind = WO.grp; why.push(`group #${k.r} of ${k.n} (top fifth) +${WO.grp}`);
+    const h = typeof ghfCompute === "function" && S.has.hist ? ghfCompute().get(k.g.name) : null, held = !!(h && h.held >= GHF.held);
+    if (held || k.burst) { wind += WO.add; why.push(`${held ? `held ${h.held} weeks` : "theme burst"} +${WO.add}`); }
+    if (gx && fin(gx.pct) && gx.pct >= WO.pct) { wind += WO.ldr; why.push(`stronger half of its group +${WO.ldr}`); } }
+  else if (k && k.cls === "low") { wind = WO.low; why.push(`group #${k.r} of ${k.n} (bottom third) ${WO.low}`); }
+  else why.push(k ? `group #${k.r} of ${k.n} 0` : "group not ranked 0");
+  const q = typeof llDv === "function" ? llDv(sym) : null, dv = q && fin(q.dv) ? q.dv : null, sup = s61Reg().v === "Supportive";
+  const liq0 = dv == null ? 0 : dv >= WO.liqHi ? 2 : dv >= WO.liqMid ? 1 : 0, liq = sup ? 0 : liq0, thin = dv != null && dv < WO.liqMid;
+  const x = typeof lpOf === "function" ? lpOf(sym) : null, tag = x && x.tag, stage = tag === "EARLY" ? WO.early : tag === "MID" ? WO.mid : 0;
+  return {sym, wind, liq, stage, score: wind + liq + stage, thin, sup, dv, tag: tag || "", why: why.join(" · "), grp: k ? k.g.name : ""};
+}
+function woAll(){
+  if (!S.has || !S.has.hist || !S.snap) return null;
+  const key = dssKey() + "|" + s61Reg().v + "|" + (typeof mapKey === "function" ? mapKey() : ""); if (WOC.key === key) return WOC.v;
+  WOC.key = key; WOC.v = null;
+  let R; try { R = s61Lists(true)["A-eligible"]; } catch (e) { console.warn("wind order", e); return null; }
+  const P = R.map((s, i) => ({...woParts(s), board: i + 1}));
+  [...P].sort((a, b) => b.score - a.score || a.board - b.board).forEach((p, i) => { p.rank = i + 1; });
+  WOC.v = {list: P, by: new Map(P.map(p => [p.sym, p]))};
+  return WOC.v;
+}
+const woTip = p => `Wind order #${p.rank} — ${p.score} points · the board's own order: #${p.board}\nWind ${p.wind}: ${p.why}\nLiquid ${p.liq}: ${p.dv == null ? "dollar volume unknown" : "$" + money(p.dv) + " a day"}${p.sup ? " — MAP says Supportive, liquidity points off" : ""}${p.thin ? " — thin (under $200M a day)" : ""}\nStage ${p.stage}: ${p.tag || "no stage tag"}\nA second column on trial until 14 Dec — the list is NOT ordered by it.`;
+// drawn as a chip under the ticker (like the Grp chip), so no table gains or moves a column
+function woTag(root, W){
+  if (!root) return;
+  root.querySelectorAll("tr[data-sym] td.sym").forEach(td => { if (td.querySelector(".wotag")) return; const p = W.by.get(td.closest("tr").dataset.sym); if (!p) return;
+    td.insertAdjacentHTML("beforeend", ` <span class="wotag" title="${esc(woTip(p))}">Wind <b class="${p.rank < p.board ? "pos" : p.rank > p.board ? "neg" : ""}">#${p.rank}</b> · ${p.score} <span class="dim">W${p.wind} L${p.liq} S${p.stage}${p.thin ? " · thin" : ""}</span></span>`); });
+}
+function woPaint(){
+  if (!S.snap) return; const W = woAll(); if (!W || !W.list.length) return;
+  for (const id of ["s61Box", "dpBox", "listsBox", "focusBox"]) try { woTag($(id), W); } catch (e) { console.error("wind order", e); }
+}
+hookOn("s61Card", "windOrder", () => { try { woPaint(); } catch (e) { console.error("wind order", e); } });
+hookOn("tab", "windOrder", () => { try { woPaint(); } catch (e) { console.error("wind order", e); } });
+hookOn("all", "windOrder", ph => { if (ph === "after") try { woPaint(); } catch (e) { console.error("wind order", e); } });
+const WO_FEED_H = ["Wind Score", "Wind Rank", "Wind Pts", "Liq Pts", "Stage Pts"];
+// the five columns sit in the feed's last FEED_EXT entry (after the Pullback Watch columns — one guarded in-place edit there), as Ready Rank and Pullback Watch do
+function woFeedPrep(){ try { return woAll(); } catch (e) { console.warn("wind order feed", e); return null; } }
+function woFeedCells(o, W){ const p = o && W && W.by.get(o.sym); return p ? [p.score, p.rank, p.wind, p.liq, p.stage] : ["", "", "", "", ""]; }
+document.head.insertAdjacentHTML("beforeend", `<style>.wotag{display:inline-block;font-size:10.5px;line-height:1.35;padding:0 5px;border-radius:8px;border:1px dashed var(--line);white-space:nowrap;vertical-align:1px;font-variant-numeric:tabular-nums}</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -25028,7 +25201,7 @@ hookOn("mapPage", "dailyWeekly", () => { try { mdwDraw(); } catch (e) { console.
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-08", n: 2, what: "Leaders map: View switch with a Daily × weekly layout of the same names (display only)"};
+const BOARD_VER = {date: "2026-12-08", n: 4, what: "Wind order: a points score beside the Ready to trade order (second column until 14 Dec; tracking only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
