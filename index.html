@@ -24778,6 +24778,133 @@ document.head.insertAdjacentHTML("beforeend", `<style>.wotag{display:inline-bloc
 <script>
 "use strict";
 /* =====================================================================
+   GROUP TYPE TAG — GROWTH / CYCLICAL / DEFENSIVE / RATES / COMMODITY (9 Dec 2026) — DISPLAY ONLY. On a 2-week trial
+   (docs/trials.md).
+   Eugene, 9 Dec 2026: "Is there specific ways where we identify certain groups as defensive vs growth vs ???  I have
+   difficulty associating". Claude offered "a small bucket tag beside each group name in the themes table and on the
+   group chip, display only" with four buckets plus commodity. Eugene: "Proceed".
+   - One question sorts a group: what makes its earnings go up? Growth = a product or trend that sells whatever the
+     economy does · Cyclical = a strong economy · Defensive = things people buy no matter what · Rates = borrowing costs ·
+     Commodity = the price of what it digs up or pumps. Each of the board's own stock groups (DSG_GROUPS) has one main
+     type and sometimes a second (hover). The table GBK_MAP is Claude's judgement, group by group — a reading aid, not
+     a rule and not from Notion; Eugene can change any line.
+   - Where: a coloured word before the group name everywhere a group is named on Themes (Spotlight, Theme burst, Group
+     leaderboards, Groups holding / fading, Breadth, Group table), one legend line under the page intro, and " · Gro" /
+     " · Cyc" / " · Def" / " · Rate" / " · Cmd" at the end of the "Grp N" chip on the lists. Only when Group by = "Our
+     groups" (other groupings have no type, so nothing is shown).
+   - Drawn with CSS from a data attribute, so no cell's text changes: nothing that reads a group name or a chip off the
+     page sees a different string.
+   - Never changes group strength, states, ranks, lists, order, sizes, the feed, the Board log, snapshots or anything MAP
+     reads. Reads DSG_GROUPS and the row's group name only. Storage: none. Hooks: "tab", "s61Card", "all" + click /
+     change / input listeners on the Themes page (it redraws itself on a sort click, outside the hooks). No override.
+     Test: tools/board-group-type-test.js.
+   ===================================================================== */
+const GBK = {
+  G: ["Growth", "Gro", "earnings ride a product or trend that sells whatever the economy does", "rates are steady or falling and people will take risk"],
+  C: ["Cyclical", "Cyc", "earnings need a strong economy", "the economy is speeding up, or coming out of a scare"],
+  D: ["Defensive", "Def", "sells things people buy no matter what", "money is hiding — growth scares, a falling market. Strength here is a warning, not the next leaders"],
+  R: ["Rates", "Rate", "earnings move with borrowing costs", "bond yields are falling"],
+  M: ["Commodity", "Cmd", "earnings follow the price of what it digs up or pumps", "the dollar is falling, inflation is up or supply is tight — more than on the economy"]};
+// group code : main type + optional second type
+const GBK_MAP = "SEMI-AI:G,SEMI-ANALOG:CG,SEMI-RF:GC,SEMI-FAB:GC,SEMI-EQUIP:GC,MEMORY:GC,OPTICAL:G,COMPONENTS:CG,INSTRUMENTS:C,DEVICES:C,ELEC-DIST:C," +
+  "SW-PLATFORM:G,CYBER:G,DATA-SW:G,APPS:G,VERTICAL:G,DESIGN-SW:G,HR-FIN-SW:GC,IT-SVC:C,INFO-SVC:GD,ADS-SOCIAL:GC,STREAMING:G,GAMES:G,ECOMM:GC,TRAVEL-GIG:CG,TELECOM:DR," +
+  "UTIL-ELEC:DR,UTIL-GAS-WATER:DR,POWER-GEN:GC,ELEC-EQUIP:GC,CONTRACTORS:C,HVAC-BLDG:C,MACHINERY:C,HEAVY-EQUIP:C,WATER-TECH:CD,DISTRIB-RENT:C,AUTO-PARTS:C,AGGREGATES:CR," +
+  "DEF-PRIME:D,AERO:C,NUCLEAR:GM,GOLD:M,OIL-MAJORS:M,OIL-EP:M,GAS-EP:M,OIL-SVC:MC,MIDSTREAM:MD," +
+  "BANKS-BIG:CR,BANKS-REG:CR,IB-ADVISORY:C,BROKERS:CG,EXCHANGES:D,ALT-MGRS:C,TRAD-MGRS:C,PAYMENTS:GC,FINTECH:GR,CONS-FIN:C,INS-PC:D,INS-LIFE:DR,INS-BROKERS:D,MORTGAGE-TITLE:R,CRYPTO-FIN:G," +
+  "BIO-LARGE:DG,BIO-COMM:G,BIO-CLIN:GR,BIO-GENETIC:GR,MED-CARDIO-SURG:GD,MED-ORTHO:D,MED-SUPPLIES:D,HOMEBUILDERS:RC,BLDG-PRODUCTS:CR," +
+  "BIGBOX:D,APPAREL-BRANDS:C,APPAREL-RETAIL:C,SPEC-RETAIL:C,AUTO-RETAIL:C,RESTAURANTS:C,TRAVEL-LEISURE:C,CASINOS:C,AUTOS:CG,LEISURE-PROD:C,CONS-SVC:C,CHINA-NET:G,EM-NET-FIN:G," +
+  "AIRLINES:C,RAIL:C,TRUCKING:C,SHIPPING:CM,REFINERS:MC,PHARMA-BIG:D,PHARMA-SPEC:D,MANAGED-CARE:D,CARE-PROVIDERS:D,LS-TOOLS:GC,CRO:G,DIAGNOSTICS:GD," +
+  "COPPER-BASE:M,STEEL:MC,CRIT-MIN:MG,CHEMICALS:C,AG-FERT:M,PACKAGING:CD,QUANTUM:G,NEOCLOUD:G,AI-SERVERS:G,SPACE:G," +
+  "REIT-DC-TOWER:RG,REIT-INDUSTRIAL:R,REIT-RESI:R,REIT-RETAIL:R,REIT-HEALTH:RD,REIT-OTHER:R,BEVERAGES:D,FOOD:D,HPC:D,FOOD-RETAIL:D,SOLAR-CLEAN:GR,BIZ-SVC:C,WASTE:D";
+const GBK_BY = (() => { const c = new Map(GBK_MAP.split(",").map(p => { const i = p.lastIndexOf(":"); return [p.slice(0, i), p.slice(i + 1)]; })), m = new Map();
+  for (const g of typeof DSG_GROUPS !== "undefined" ? DSG_GROUPS : []) { const v = c.get(g[0]); if (v && GBK[v[0]]) m.set(g[1], {k: v[0], k2: v[1] && GBK[v[1]] ? v[1] : "", code: g[0]}); } return m; })();
+const gbkOf = name => typeof dsgActive === "function" && !dsgActive() ? null : GBK_BY.get(name) || null;   // an Industry name can equal one of ours — only tag our own groups
+const gbkTip = k => `${GBK[k.k][0]}${k.k2 ? ` (also ${GBK[k.k2][0].toLowerCase()})` : ""}: ${GBK[k.k][2]}. Tends to lead when ${GBK[k.k][3]}. Claude's sorting of the groups — a label only, no list or rank uses it`;
+function gbkThemes(){
+  const tab = $("tab-themes"); if (!tab) return; let n = 0;
+  tab.querySelectorAll("[data-gopen]").forEach(el => { if (!(el instanceof HTMLElement)) return; const at = el.tagName === "TR" ? el.querySelector("td.sym") : el; if (!at) return;
+    const k = gbkOf(el.dataset.gopen); if (!k) return; n++; if (at.dataset.gbk) return;
+    at.dataset.gbk = GBK[k.k][0]; at.dataset.gbkc = k.k; at.title = (at.title ? at.title + " · " : "") + gbkTip(k); });
+  let lg = $("gbkLegend"); if (!lg) { const at = tab.querySelector("p.lede"); if (!at) return;
+    at.insertAdjacentHTML("afterend", `<div class="small" id="gbkLegend">Group type: ${Object.keys(GBK).map(c => `<span class="gbkl" data-gbkc="${c}" title="${esc(`${GBK[c][0]}: ${GBK[c][2]}. Tends to lead when ${GBK[c][3]}.`)}">${GBK[c][0]}</span>`).join(" ")} <span class="dim">— what drives the group's earnings (hover a word). Growth and cyclical groups leading = risk is on; defensive groups leading = money hiding. Claude's sorting, a label only.</span></div>`); lg = $("gbkLegend"); }
+  if (lg) lg.style.display = n ? "" : "none";
+}
+// the "Grp N" chip on the list pages: " · Cyc" after it
+function gbkChips(){
+  document.querySelectorAll("tr[data-sym] td.sym .twg:not([data-gbk])").forEach(c => { const r = S.rowBySym && S.rowBySym.get(c.closest("tr").dataset.sym), k = r && gbkOf(r.group); if (!k) return;
+    c.dataset.gbk = GBK[k.k][1]; c.title = (c.title ? c.title + " · " : "") + "Group type — " + gbkTip(k); });
+}
+// 9 Dec 2026 (later; Eugene: "Maybe a mini chart or representation to show if thematically or group wise how they look.
+// Defensives leading/ vs growth etc."): "Leadership by type" card, first on Themes. Per type, over every group of that main
+// type in the whole file (filters don't change it): the median Group RS, the median Group RS on each timeframe the file has
+// (1Y → Day, one line per type on a small chart: who is taking over), the count in each state, the two strongest groups.
+// The one-line read (GBT rule, a display default): strongest type by median Group RS is Growth or Cyclical and the
+// Defensive median is under 50 = "risk is on"; Defensive strongest = "money is hiding"; anything else = "mixed". It
+// reads this file only — MAP makes the market call. Reads g.grs / g["grs_" + timeframe] / g.state only; changes nothing.
+const GBT = {order: ["p1y", "p6m", "p3m", "p1m", "p1w", "today"], min: 2, col: {G: "#2f6fd0", C: "#c2700a", D: "#7a52c7", R: "#0f8a80", M: "#8a5a2b"}};
+function gbkTypes(){
+  if (!S.groups) return null; const hz = GBT.order.map(k => S.hzAvail.find(h => h.k === k)).filter(Boolean), T = [];
+  for (const k of Object.keys(GBK)) { const G = S.groups.filter(g => g.grs != null && (gbkOf(g.name) || {}).k === k); if (!G.length) continue;
+    const st = {Leading: 0, Improving: 0, Weakening: 0, Lagging: 0}; G.forEach(g => { if (st[g.state] != null) st[g.state]++; });
+    T.push({k, n: G.length, rs: median(G.map(g => g.grs)), line: hz.map(h => median(G.map(g => g["grs_" + h.k]).filter(v => v != null))), st, top: [...G].sort((a, b) => b.grs - a.grs).slice(0, 2)}); }
+  if (!T.length) return null;
+  const R = T.filter(t => t.n >= GBT.min).sort((a, b) => b.rs - a.rs), top = R[0], d = T.find(t => t.k === "D");
+  const read = !top ? "" : top.k === "D" ? "Money is hiding: defensive groups are the strongest type." : (top.k === "G" || top.k === "C") && d && d.n >= GBT.min && d.rs < 50 ? `Risk is on: ${GBK[top.k][0].toLowerCase()} groups lead and defensive groups lag.` : `Mixed: ${GBK[top.k][0].toLowerCase()} groups are strongest, with no clean risk-on or hiding split.`;
+  return {T, R, hz, read};
+}
+function gbkCardHTML(){
+  const X = gbkTypes(); if (!X) return "";
+  const W = 400, H = 168, L = 26, Rt = 96, Tp = 10, B = 22, n = X.hz.length, x = i => L + (n > 1 ? i * (W - L - Rt) / (n - 1) : 0), y = v => Tp + (99 - v) * (H - Tp - B) / 98;
+  const lines = X.T.map(t => { const pts = t.line.map((v, i) => v == null ? null : [x(i), y(v)]).filter(Boolean); if (!pts.length) return "";
+    const e = pts[pts.length - 1]; return `<polyline fill="none" stroke="${GBT.col[t.k]}" stroke-width="2" stroke-linejoin="round" points="${pts.map(q => q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" ")}"/><circle cx="${e[0].toFixed(1)}" cy="${e[1].toFixed(1)}" r="3" fill="${GBT.col[t.k]}"/>`; }).join("");
+  // end labels, nudged apart so they don't sit on each other
+  const ends = X.T.map(t => ({t, v: [...t.line].reverse().find(v => v != null)})).filter(o => o.v != null).sort((a, b) => b.v - a.v); let last = -99;
+  const labs = ends.map(o => { let yy = Math.max(y(o.v) + 3.5, last + 11); last = yy; return `<text x="${W - Rt + 8}" y="${yy.toFixed(1)}" style="font-size:10.5px;font-weight:600;fill:${GBT.col[o.t.k]}">${GBK[o.t.k][0]} ${Math.round(o.v)}</text>`; }).join("");
+  const svg = n < 2 ? `<div class="empty">Needs two or more timeframe columns in the file.</div>` : `<svg viewBox="0 0 ${W} ${H}" class="gbtplot" role="img" aria-label="Median group RS by type across timeframes">
+    ${[25, 50, 75].map(v => `<line x1="${L}" x2="${W - Rt}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" ${v === 50 ? "" : 'stroke-dasharray="2 3"'}/><text x="${L - 5}" y="${y(v) + 3}" text-anchor="end" style="font-size:9.5px;fill:var(--muted,#888)">${v}</text>`).join("")}
+    ${X.hz.map((h, i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" style="font-size:9.5px;fill:var(--muted,#888)">${esc(h.short)}</text>`).join("")}${lines}${labs}</svg>`;
+  const SC = ["Leading", "Improving", "Weakening", "Lagging"];
+  const row = t => `<div class="gbtr" data-gbt="${t.k}"><span class="gbkl" style="background:${GBT.col[t.k]}" title="${esc(`${GBK[t.k][0]}: ${GBK[t.k][2]}. Tends to lead when ${GBK[t.k][3]}.`)}">${GBK[t.k][0]}</span><span class="small">${t.n} group${t.n > 1 ? "s" : ""}</span>
+    <span class="gbtb" title="Median Group RS of the ${t.n} ${GBK[t.k][0].toLowerCase()} group${t.n > 1 ? "s" : ""} (1–99; 50 = middle of the file)"><span class="hbar"><span style="width:${t.rs}%;background:${GBT.col[t.k]}"></span></span><b>${Math.round(t.rs)}</b></span>
+    <span class="hbar gbts" title="${esc(SC.map(s => `${t.st[s]} ${s.toLowerCase()}`).join(" · "))}">${SC.filter(s => t.st[s]).map(s => `<span style="width:${t.st[s] / t.n * 100}%;background:${gStateColor(s)}"></span>`).join("")}</span>
+    <span class="small gbtt">${t.top.map(g => `<span data-gbtopen="${esc(g.name)}" title="${esc(`${g.name} · Group RS ${g.grs} · ${g.state} · click to open`)}">${esc(g.name)} <b>${g.grs}</b></span>`).join(" · ")}</span></div>`;
+  return `<div class="hd"><h2>Leadership by type — who is leading</h2><span class="sub"><b id="gbtRead">${esc(X.read)}</b> Median Group RS of each type's groups, whole file · a read of this file, not the market call — MAP makes that</span></div>
+    <div class="bd gbtg"><div>${svg}<div class="small dim">Each line: that type's median Group RS on each timeframe, long on the left, today on the right. A line rising to the right is taking over; falling is fading.</div></div>
+    <div><div class="gbtr gbth small"><span>Type</span><span></span><span title="The blended Group RS the Group table shows (all timeframes weighted) — the chart's right-hand end is today only">Group RS, overall</span><span>Leading · Improving · Weakening · Lagging</span><span>Strongest groups</span></div>${[...X.T].sort((a, b) => b.rs - a.rs).map(row).join("")}</div></div>`;
+}
+function gbkCard(){
+  const tab = $("tab-themes"), at = $("spotlight"); if (!tab || !at || !S.snap) return; let box = $("gbtCard"); const h = gbkCardHTML();
+  if (!h) { if (box) box.style.display = "none"; return; }
+  if (!box) { at.insertAdjacentHTML("beforebegin", `<div class="card" id="gbtCard"></div>`); box = $("gbtCard"); box.addEventListener("click", e => { const g = e.target.closest("[data-gbtopen]"); if (g && typeof groupDrawer === "function") groupDrawer(g.dataset.gbtopen); }); }
+  box.style.display = ""; box.innerHTML = h;
+}
+const gbkDraw = () => { try { gbkCard(); } catch (e) { console.error("leadership by type", e); } };
+const gbkAll = () => { if (!S.snap) return; try { gbkThemes(); gbkChips(); } catch (e) { console.error("group type tag", e); } };
+hookOn("tab", "groupType", t => { if (t === "themes" && S.snap) gbkDraw(); gbkAll(); });
+hookOn("s61Card", "groupType", gbkAll);
+hookOn("all", "groupType", ph => { if (ph !== "after") return; if (S.snap && $("gbtCard")) gbkDraw(); gbkAll(); });
+// the Themes page redraws itself on a sort click, a filter change or a search (outside the hooks): put the words back right
+// after. Plain listeners, not a page watcher (tools/board-xcols-test.js caps MutationObservers for speed).
+(function gbkWatch(){ try { const tab = $("tab-themes"); if (!tab) return; const go = ms => () => setTimeout(() => { if (typeof S !== "undefined" && S.snap) try { gbkThemes(); } catch (e) { console.error("group type tag", e); } }, ms);
+  tab.addEventListener("click", go(0)); tab.addEventListener("change", go(0)); tab.addEventListener("input", go(320)); } catch (e) { console.warn("group type tag", e); } })();
+document.head.insertAdjacentHTML("beforeend", `<style>
+#tab-themes [data-gbkc]::before,#gbkLegend .gbkl{content:attr(data-gbk);display:inline-block;font-size:10px;line-height:1.4;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;color:#fff;vertical-align:1px;white-space:nowrap}
+#gbkLegend{margin:-4px 0 10px}#gbkLegend .gbkl{margin-right:2px;cursor:help}
+[data-gbkc="G"]::before,#gbkLegend .gbkl[data-gbkc="G"]{background:#2f6fd0}[data-gbkc="C"]::before,#gbkLegend .gbkl[data-gbkc="C"]{background:#c2700a}
+[data-gbkc="D"]::before,#gbkLegend .gbkl[data-gbkc="D"]{background:#7a52c7}[data-gbkc="R"]::before,#gbkLegend .gbkl[data-gbkc="R"]{background:#0f8a80}
+[data-gbkc="M"]::before,#gbkLegend .gbkl[data-gbkc="M"]{background:#8a5a2b}
+#gbkLegend .gbkl::before{content:none}
+.twg[data-gbk]::after{content:" · " attr(data-gbk)}
+.gbtg{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:18px;align-items:start}.gbtplot{width:100%;height:auto;display:block}
+.gbtr{display:grid;grid-template-columns:86px 62px minmax(110px,1fr) minmax(110px,1fr) minmax(0,2.2fr);gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
+.gbtr .gbkl{display:inline-block;font-size:10px;line-height:1.4;font-weight:600;padding:0 5px;border-radius:3px;color:#fff;white-space:nowrap;justify-self:start;cursor:help}
+.gbtb{display:grid;grid-template-columns:1fr 26px;gap:6px;align-items:center}.gbtb b{font-variant-numeric:tabular-nums;text-align:right}.gbtt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gbtt [data-gbtopen]{cursor:pointer}
+.gbth{font-weight:600;border-bottom:1px solid var(--line)}
+@media (max-width:1100px){.gbtg{grid-template-columns:1fr}.gbtr{grid-template-columns:86px 1fr 1fr}.gbtr > :nth-child(2),.gbth{display:none}.gbtr .gbtt{grid-column:1 / -1;white-space:normal}}</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -24788,7 +24915,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>.wotag{display:inline-bloc
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-08", n: 4, what: "Wind order: a points score beside the Ready to trade order (second column until 14 Dec; tracking only)"};
+const BOARD_VER = {date: "2026-12-09", n: 2, what: "Leadership by type card on Themes (Growth / Cyclical / Defensive / Rates / Commodity: who is leading) + the group type word (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
