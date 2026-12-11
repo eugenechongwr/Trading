@@ -24778,10 +24778,10 @@ function itxSwings(h, l, n = ITX_N){
   for (const z of zig) { if (z.k === "H") { z.lab = pH == null ? null : z.p > pH ? "HH" : "LH"; pH = z.p; } else { z.lab = pL == null ? null : z.p > pL ? "HL" : "LL"; pL = z.p; } }
   return zig;
 }
-// bars {d, h, l, c} → the swing read
-function itxRead(B){
-  const n = B.c.length, L = n - 1; if (n < 2 * ITX_N + 2) return null;
-  const zig = itxSwings(B.h, B.l), c = B.c[L];
+// bars {d, h, l, c} → the swing read (11 Dec 2026: side = sessions each side, default ITX_N — the Short-term view passes 3)
+function itxRead(B, side = ITX_N){
+  const n = B.c.length, L = n - 1; if (n < 2 * side + 2) return null;
+  const zig = itxSwings(B.h, B.l, side), c = B.c[L];
   let hi = null, lo = null; for (let k = zig.length - 1; k >= 0 && (!hi || !lo); k--) { if (zig[k].k === "H" && !hi) hi = zig[k]; if (zig[k].k === "L" && !lo) lo = zig[k]; }
   const code = hi && lo && hi.lab && lo.lab ? hi.lab + "·" + lo.lab : null;
   let pos = null, posN = 0;
@@ -24846,9 +24846,10 @@ function itxSketch(s){
     ${Z.map(z => `<text x="${X(z.t).toFixed(1)}" y="${(Y(z.p) + (z.k === "H" ? -7 : 15)).toFixed(1)}" font-size="10.5" font-weight="700" text-anchor="middle" fill="${!z.lab ? "var(--ink-3)" : z.lab === "HH" || z.lab === "HL" ? "var(--it-on)" : "var(--it-off)"}">${z.lab || (z.k === "H" ? "high" : "low")}</text>`).join("")}
   </svg>`;
 }
-function itxCardHTML(sym){
-  const v = itxOf(sym), s = v && v.s;
-  const hd = `<div class="hd" style="padding:0 0 4px"><h2>Swing structure</h2><span class="sub">a swing = a high or low with ${ITX_N} sessions each side (the pivot MAP's index location note uses) · known ${ITX_N} sessions after it prints</span></div>`;
+// 11 Dec 2026: alt = {s, side} draws the card from another read (the Short-term view); without it the card is as it was
+function itxCardHTML(sym, alt){
+  const v = itxOf(sym), s = alt ? alt.s : v && v.s, side = alt ? alt.side : ITX_N;
+  const hd = `<div class="hd" style="padding:0 0 4px"><h2>Swing structure</h2><span class="sub">a swing = a high or low with ${side} sessions each side (${alt ? "a faster, noisier read than the pivot MAP's index location note uses" : "the pivot MAP's index location note uses"}) · known ${side} sessions after it prints</span></div>`;
   if (!s || !s.hi || !s.lo) return `<div class="card itcard" id="itxCard">${hd}<div class="empty">Not enough price history for ${esc(sym)} to mark a swing high and a swing low yet.</div></div>`;
   const r = s.code ? ITX_READ[s.code] : null, Z = s.zig.slice(-ITX_SHOW);
   const from = z => { const p = (z.p / s.c - 1) * 100; return fin(p) ? `${itSg(p, 1)}% from ${v.today ? "the price now" : "the last close"}` : ""; };
@@ -24862,7 +24863,7 @@ function itxCardHTML(sym){
       <div class="itxz">${Z.map(z => `<span class="${!z.lab ? "mix" : z.lab === "HH" || z.lab === "HL" ? "up" : "dn"}" title="${esc(`${z.lab ? ITX_LAB[z.lab] : z.k === "H" ? "swing high" : "swing low"} · ${z.k === "H" ? "high" : "low"} ${itPx(z.p)} on ${s.d[z.t]}`)}">${itxTag(z.lab)}<b>${itPx(z.p)}</b><i>${esc(itDt(s.d[z.t]))}</i></span>`).join("")}</div>
       <div class="itbx"><div><div class="k">Last swing high</div><div class="v">${itPx(s.hi.p)}</div><div class="small">${from(s.hi)} · ${esc(itDt(s.d[s.hi.t]))}</div></div>
         <div><div class="k">Last swing low</div><div class="v">${itPx(s.lo.p)}</div><div class="small">${from(s.lo)} · ${esc(itDt(s.d[s.lo.t]))}</div></div></div>
-      <div class="small" style="margin-top:6px">The newest turn can be missing: a swing needs ${ITX_N} sessions after it before it counts. A read of the shape only — it changes no list, size or MAP's call.</div>
+      <div class="small" style="margin-top:6px">The newest turn can be missing: a swing needs ${side} sessions after it before it counts. A read of the shape only — it changes no list, size or MAP's call.</div>
     </div><div>${itxSketch(s)}<div class="small">The last ${Z.length} swings, oldest on the left. Dashed lines: the last swing high (green) and low (red). The dot is ${v.today ? "the price now" : "the last close"}.</div></div></div></div>`;
 }
 function itxAroundHTML(){
@@ -25318,6 +25319,50 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 <script>
 "use strict";
 /* =====================================================================
+   INDEX TREND · SWING STRUCTURE "MAIN / SHORT-TERM" SWITCH (11 Dec 2026) — DISPLAY ONLY. On a 2-week trial
+   (docs/trials.md). Eugene (chat, 11 Dec 2026), on the Swing structure card: "do you reckon, its showing too far out
+   in terms of structure and shape ... should it have more granularity. ? its currently end aug till early dec now."
+   → answer: the read is right but the last seven swings at 5 sessions each side span ~3 months and draw a whole
+   decline as one leg → offered a faster second view → "yes go ahead and build the switch".
+   - A "Main · Short-term" switch in the Swing structure card's header.
+     Main = the card as it was (ITX_N = 5 sessions each side, MAP's index location pivot). The default.
+     Short-term = the same card drawn from swings with ITXS_N (3) sessions each side: same maths (itxRead with side 3),
+     same last seven swings, same zigzag — so it covers roughly half the time and a turn counts 3 sessions after it
+     prints instead of 5. 3 is this view's default, not a rule in Notion and not MAP's pivot; it is noisier.
+   - ONLY THE CARD follows the switch. The tag on the picker tiles and the two dashed lines on the chart stay on Main
+     (the card says so while Short-term is on), so MAP's pivot stays the one read shown across the page.
+   NEVER CHANGES: MAP's call, the Main read, the tape read, the four situations, any stretch score, level, row value,
+   list, rank, size, plan line, feed column, Board-log record or snapshot. Context only — never an entry trigger.
+   Hook: "indexTrend" (runs after "swingStructure", which has just drawn the card). No override.
+   Storage NEW: adrb.itxSpeed ("fast"; absent = Main). Test: tools/board-index-structure-test.js (part 7).
+   ===================================================================== */
+const ITXS_N = 3, ITXS_KEY = "adrb.itxSpeed";
+const ITXS = {cache: new Map()};
+const itxsFast = () => { try { return store.get(ITXS_KEY, "") === "fast"; } catch (e) { return false; } };
+function itxsOf(sym){
+  const B = itBars(sym); if (!B || !B.c.length) return null;
+  const key = `${B.d.length}|${B.d[B.d.length - 1]}|${B.c[B.c.length - 1]}`, h = ITXS.cache.get(sym);
+  if (h && h.key === key) return h.s;
+  const s = itxRead(B, ITXS_N); ITXS.cache.set(sym, {key, s}); return s;
+}
+function itxsDraw(sel){
+  let card = $("itxCard"); if (!card) return;
+  const fast = itxsFast();
+  if (fast || card.dataset.itxs === "fast") { card.outerHTML = itxCardHTML(sel, fast ? {s: itxsOf(sel), side: ITXS_N} : undefined); card = $("itxCard"); }
+  card.dataset.itxs = fast ? "fast" : "main";
+  const hd = card.querySelector(".hd"), h2 = hd && hd.querySelector("h2"); if (!h2) return;
+  h2.insertAdjacentHTML("afterend", `<span class="seg itxsw" id="itxSpeed"><button data-k="main" class="${fast ? "" : "on"}" title="Swings with ${ITX_N} sessions each side — the pivot MAP's index location note uses. The bigger picture: the last seven swings cover about three months.">Main</button><button data-k="fast" class="${fast ? "on" : ""}" title="Swings with ${ITXS_N} sessions each side — about half the time span, and a turn counts ${ITXS_N} sessions after it prints instead of ${ITX_N}. Noisier: context only, never an entry trigger.">Short-term</button></span>`);
+  if (fast) card.insertAdjacentHTML("beforeend", `<div class="small itxsn">Short-term view: this card only. The tags on the tiles above and the two dashed lines on the chart stay on Main (${ITX_N} sessions each side, MAP's pivot). A faster read flips more often — use it to see the steps inside a move, not as a signal.</div>`);
+  $("itxSpeed").onclick = e => { const b = e.target.closest("button[data-k]"); if (!b) return;
+    try { store.set(ITXS_KEY, b.dataset.k === "fast" ? "fast" : null); } catch (er) {}
+    itxsDraw(sel); };
+}
+hookOn("indexTrend", "swingSpeed", sel => itxsDraw(sel));
+document.head.insertAdjacentHTML("beforeend", `<style>.itxsw{align-self:center}.itxsw button{font-size:11.5px;padding:2px 9px}.itxsn{margin-top:8px;padding-top:6px;border-top:1px dashed var(--line)}</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -25328,7 +25373,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-09", n: 2, what: "Leadership by type card on Themes (Growth / Cyclical / Defensive / Rates / Commodity: who is leading) + the group type word (display only)"};
+const BOARD_VER = {date: "2026-12-11", n: 1, what: "Index trend: Main / Short-term switch on the Swing structure card (3 sessions each side; display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
