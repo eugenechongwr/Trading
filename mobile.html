@@ -25363,6 +25363,61 @@ document.head.insertAdjacentHTML("beforeend", `<style>.itxsw{align-self:center}.
 <script>
 "use strict";
 /* =====================================================================
+   BOTH FEEDS BUTTON (12 Dec 2026) — display only. On a 2-week trial (docs/trials.md).
+   Eugene, 12 Dec 2026: "i dont see the export button for the feed csv. i need universe feed and etf feed. if clicking the
+   feed csv can export both those files, that would solve my issue." → "add the both feeds button to the current board".
+   - "Feed CSVs ↓" in the top bar, after the Frozen CSV / Live switch: one click runs the board's own feedExport()
+     (Deep Space feed) and then esFeedExport() (ETF feed). The two files, their names, columns and contents are the
+     board's own — this only presses both buttons. The browser may ask once to allow more than one download.
+   - Touches: the top bar (one button, inserted once at load). The side-menu "Feed CSV" button and the ETF setups card's
+     own feed button stay as they are.
+   - Never changes any number, list, feed column, file name, storage key or setting. Storage: none. Hooks: none. No override.
+   ===================================================================== */
+function feedBoth(){
+  try { feedExport(); } catch (e) { console.warn("both feeds: Deep Space feed", e); }
+  setTimeout(() => { try { esFeedExport(); } catch (e) { console.warn("both feeds: ETF feed", e); } }, 500);   // a short gap: browsers drop a second download started in the same instant
+}
+(function feedBothBtn(){
+  try {
+    const lb = document.querySelector("header.top .livebox"); if (!lb || document.getElementById("feedBothBtn")) return;
+    lb.insertAdjacentHTML("afterend", `<button class="btn sm" id="feedBothBtn" title="Export both feed files for MAP in one click: the Deep Space feed (universe) and the ETF feed. The same two files as the Feed CSV button in the side menu and the feed button on the ETF setups card. Your browser may ask once to allow more than one download.">Feed CSVs ↓</button>`);
+    document.getElementById("feedBothBtn").onclick = feedBoth;
+  } catch (e) { console.warn("both feeds button", e); }
+})();
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   ZEN OBSIDIAN — DARK THEME COLOURS (12 Dec 2026) — display only. On a 2-week trial (docs/trials.md).
+   Eugene, 12 Dec 2026: "show me sample colorways ... dark theme. almost keeping it close to the state of my current
+   board. just a hint/splash of it." → "go with zen obsidian, dark theme only".
+   - Dark theme only (the Dark setting, or Auto on a dark system). The light theme is untouched.
+   - What changes: the highlight colour (--accent: selected buttons, the active page in the side menu, links) blue → sage;
+     text on a highlight-coloured background (selected buttons, primary buttons, the MEGA tag, side-menu counts) white → dark,
+     so it stays readable on sage; card and side-menu section headings → antique gold; page / card backgrounds and lines a faint warm charcoal; text a
+     faint ivory. The active page's background is mixed from the accent (it was the blue --up-soft).
+   - What does NOT change: every signal colour — --up / --down, --lead / --med / --lag, --good / --warn / --serious /
+     --crit, the stage colours, RS chips, status pills, charts. --up-soft itself is left alone (other things use it).
+   - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: none. No override.
+     One <style id="zenDarkCss"> appended at load; take the script out to go back.
+   ===================================================================== */
+(function zenDark(){
+  try {
+    if (document.getElementById("zenDarkCss")) return;
+    const vars = "--page:#0d0d0c;--surface:#191a18;--surface-2:#20221f;--surface-3:#282a26;--line:#2d2f2a;--line-strong:#3c3f38;--chip:#282a26;--accent:#8fbf9a;--ink:#f7f5ee";
+    const rules = P => `${P}{${vars}}
+${P} #tabs button.on{background:color-mix(in oklab,var(--accent) 20%,var(--surface))}
+${P} .seg button.on,${P} .btn.primary,${P} .adb.adm,${P} #tabs button [class="cnt"]{color:#11130f}
+${P} #tabs .nvh,${P} #app .card > .hd h2,${P} .tablehd h2{color:#c9a961}
+${P} #tabs .nvh span{color:var(--accent)}`;
+    const css = rules(`html:root[data-theme="dark"]`) + `\n@media (prefers-color-scheme: dark){\n` + rules(`html:root:not([data-theme="light"])`) + `\n}`;
+    const st = document.createElement("style"); st.id = "zenDarkCss"; st.textContent = css; document.head.appendChild(st);
+  } catch (e) { console.warn("zen obsidian dark colours", e); }
+})();
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -25373,7 +25428,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>.itxsw{align-self:center}.
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-11", n: 1, what: "Index trend: Main / Short-term switch on the Swing structure card (3 sessions each side; display only)"};
+const BOARD_VER = {date: "2026-12-12", n: 2, what: "Dark theme: Zen Obsidian colours — sage highlight, gold headings, warm charcoal; signal colours unchanged (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
