@@ -3075,10 +3075,21 @@ function series(sym, tb){
   if (x) { c[nD] = x.c; h[nD] = x.h; l[nD] = x.l; v[nD] = x.v ?? NaN; }
   return {c, h, l, v, n};
 }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): results that read COMPLETED stored sessions only are kept per symbol until the
+// stored history changes (histBuild makes new arrays; histRestarts, the one in-place edit, makes a new HIST.restart):
+//   vs  — volState (reads bars up to the last complete session = the last stored day, with or without today's bar)
+//   sig — rsSignals' look-back over the days BEFORE the latest bar (also the benchmark, CFG.bpMax, and whether a today's bar exists)
+// Today's bar, and everything read from it, is still worked out on every refresh. HC4.off = true turns the memory off
+// (tools/board-speed4-test.js compares both ways).
+const HC4 = {off: false, C: null, nD: -1, rs: null, b: null, bp: null, tb: null, vs: new Map(), sig: new Map(), ser: null};
+function hc4Sync(bSym, tb){
+  if (HC4.C !== HIST.C || HC4.nD !== HIST.nD || HC4.rs !== HIST.restart) { HC4.C = HIST.C; HC4.nD = HIST.nD; HC4.rs = HIST.restart; HC4.vs = new Map(); HC4.sig = new Map(); }
+  if (HC4.b !== bSym || HC4.bp !== CFG.bpMax || HC4.tb !== !!tb) { HC4.b = bSym; HC4.bp = CFG.bpMax; HC4.tb = !!tb; HC4.sig = new Map(); }
+}
 function emaOf(arr, p){ const a = 2 / (p + 1); let e = null, sum = 0, k = 0; for (const x of arr) { if (!isFinite(x)) continue; if (e == null) { sum += x; if (++k === p) e = sum / p; } else e = a * x + (1 - a) * e; } return e; }
 // RS line = close ÷ benchmark close. RSNH = RS line at its highest close of the last 252 sessions AND price's high
 // at its 52-week high the same day. RSNH BP = RS line at that high while price closes 0–bpMax% under its 52-week high.
-function rsSignals(s, b, dates){
+function rsSignals(s, b, dates, memo){   // memo (speed only, 12 Dec 2026): the symbol, when the caller has run hc4Sync
   const n = s.n, rs = new Float64Array(n);
   for (let t = 0; t < n; t++) rs[t] = (s.c[t] > 0 && b.c[t] > 0) ? s.c[t] / b.c[t] : NaN;
   const day = t => {
@@ -3090,7 +3101,12 @@ function rsSignals(s, b, dates){
   };
   const td = day(n - 1);
   let prev = null, cnt = 0;
-  for (let t = n - 2; t >= Math.max(0, n - 1 - SIG_LB); t--) { const d = day(t); if (d && (d.nh || d.bp)) { cnt++; if (!prev) prev = {type: d.nh ? "RSNH" : "BP", ago: n - 1 - t, date: dates[t]}; } }
+  const mem = memo != null && !HC4.off ? HC4.sig.get(memo) : null;
+  if (mem && mem.n === n) { prev = mem.prev ? {...mem.prev} : null; cnt = mem.cnt; }
+  else {
+    for (let t = n - 2; t >= Math.max(0, n - 1 - SIG_LB); t--) { const d = day(t); if (d && (d.nh || d.bp)) { cnt++; if (!prev) prev = {type: d.nh ? "RSNH" : "BP", ago: n - 1 - t, date: dates[t]}; } }
+    if (memo != null && !HC4.off) HC4.sig.set(memo, {n, cnt, prev: prev ? {...prev} : null});
+  }
   // weekly 9 EMA from weekly closes (the current week uses the latest close, as TradingView does)
   const wc = []; let wkPrev = null;
   for (let t = 0; t < n; t++) { if (!isFinite(s.c[t])) continue; const wk = HIST.wkAll[t]; if (wk !== wkPrev) { wc.push(s.c[t]); wkPrev = wk; } else wc[wc.length - 1] = s.c[t]; }
@@ -3113,13 +3129,15 @@ function applyHist0(){
   const dates = tb ? [...HIST.dates, tb.date] : HIST.dates;
   HIST.wkAll = dates.map(weekKey);
   const bS = series(bSym, tb);
+  hc4Sync(bSym, tb); HC4.ser = HC4.off ? null : {tb, bS, m: new Map()};   // 12 Dec 2026 (speed only): the series built here are reused by the "sinceDate" pass right after
   for (const r of S.rows) {
     if (r.sym === bSym) continue;                 // the benchmark's RS line against itself is flat — no signal
     const s = series(r.sym, tb); if (!s) continue;
-    const g = rsSignals(s, bS, dates);
+    if (HC4.ser) HC4.ser.m.set(r.sym, s);
+    const g = rsSignals(s, bS, dates, r.sym);
     const sig = g.nhToday ? {type: "RSNH", ago: 0} : g.bpToday ? {type: "BP", ago: 0} : g.prev;
     r.rsl = {...g, sig};
-    r.hx = histExtra(s, bS, dates, tb);
+    r.hx = histExtra(s, bS, dates, tb, r.sym);
     // pullback after the RS signal: today's low within pbNear ADR of the line (undercuts allowed down to −pbUnder ADR
     // on the last price). With today's bar from history/live, low and price come from that bar; otherwise from the CSV.
     const P = tb ? g.lastNow : r.last, lo = tb ? g.lowNow : (S.mode === "rth" && r.lo1d != null ? r.lo1d : g.lowNow);
@@ -4187,7 +4205,7 @@ document.addEventListener("change", e => {
 /* =====================================================================
    COMPUTE ADD-ONS (run after the price history is applied)
    ===================================================================== */
-function histExtra(s, bS, dates, tb){
+function histExtra(s, bS, dates, tb, memo){   // memo (speed only, 12 Dec 2026): the symbol, when the caller has run hc4Sync
   const n = s.n, c = s.c, h = s.h, l = s.l, v = s.v || new Float64Array(n).fill(NaN);
   const last = n - 1, nc = tb ? n - 2 : n - 1;                 // nc = last complete session
   if (n < 30) return null;
@@ -4252,7 +4270,9 @@ function histExtra(s, bS, dates, tb){
     if (cnt < 200) break;
     if (rs[t] <= mr * (1 + 1e-9)) { o.rsLo = {ago: last - t, bp: !(l[t] <= ml * (1 + 1e-9))}; break; }
   }
-  o.vs = volState(c, h, l, v, nc);
+  // 12 Dec 2026 (SPEED PASS 4 — speed only): volState reads completed stored sessions only → kept per symbol (HC4), a copy each time
+  if (memo != null && typeof HC4 !== "undefined" && !HC4.off && nc === HIST.nD - 1) { let x = HC4.vs.get(memo); if (x === undefined) { x = volState(c, h, l, v, nc); HC4.vs.set(memo, x); } o.vs = x ? {...x} : x; }
+  else o.vs = volState(c, h, l, v, nc);
   return o;
 }
 /* ---------------- volatility state: is the name coiling or swinging wildly? ----------------
@@ -4782,11 +4802,13 @@ hookOn("hist", "sinceDate", () => {
   if (!S.has.hist || !HIST.bSym) { S.groups && S.groups.forEach(g => g.hx = null); return; }
   const tb = HIST.today, dates = tb ? [...HIST.dates, tb.date] : HIST.dates;
   HIST.wkDates = dates;
-  const bS = series(HIST.bSym, tb), A = ancPick(dates, bS);
+  // 12 Dec 2026 (SPEED PASS 4 — speed only): the history pass just built these exact series (same today's bar) → reuse them
+  const K = typeof HC4 !== "undefined" && HC4.ser && HC4.ser.tb === tb ? HC4.ser : null; if (typeof HC4 !== "undefined") HC4.ser = null;
+  const bS = K ? K.bS : series(HIST.bSym, tb), A = ancPick(dates, bS);
   HIST.anc = A;
   for (const r of S.rows) {
     if (!r.hx) continue;
-    const s = series(r.sym, tb); if (!s || s.n !== dates.length) continue;
+    const s = (K && K.m.get(r.sym)) || series(r.sym, tb); if (!s || s.n !== dates.length) continue;
     Object.assign(r.hx, tsfExtra(s, bS, r, A));
   }
   groupHist();
@@ -6141,6 +6163,9 @@ function stageOf(r){
   if (WSC.key !== key) { WSC.key = key; WSC.map = new Map(); }
   if (WSC.map.has(r.sym)) return WSC.map.get(r.sym);
   const i = HIST.idx.get(r.sym), nD = HIST.nD; let out = {lab: "N/A", since: 0};
+  // 12 Dec 2026 (SPEED PASS 4 — speed only): stageCodes runs wsStage on the same bars (stored + today's) and leaves its
+  // result here, so the stage is worked out once per stock, not twice. If it didn't (too few bars), the code below runs as before.
+  if (i != null && typeof stageCodes === "function") { try { stageCodes(r); } catch (e) {} if (WSC.key === key && WSC.map.has(r.sym)) return WSC.map.get(r.sym); }
   if (i != null) {
     const x = ts ? ts.get(r.sym) : null, n = nD + (x ? 1 : 0), o = i * nD;
     const c = new Float64Array(n), h = new Float64Array(n), l = new Float64Array(n);
@@ -6452,7 +6477,9 @@ function stageCodes(r){
     const m = x ? n : nD;                                                                        // no bar today → the last stored day is the latest
     let k = 0; while (k < m && !isFinite(c[k])) k++;
     const codes = new Uint8Array(n);
-    if (m - k >= WSG.minBars) { const cc = new Uint8Array(m - k); wsStage(c.subarray(k, m), h.subarray(k, m), l.subarray(k, m), cc); codes.set(cc, k); if (!x && ts) codes[nD] = codes[nD - 1]; }
+    if (m - k >= WSG.minBars) { const cc = new Uint8Array(m - k), w = wsStage(c.subarray(k, m), h.subarray(k, m), l.subarray(k, m), cc); codes.set(cc, k);
+      if (WSC.key !== key) { WSC.key = key; WSC.map = new Map(); } WSC.map.set(r.sym, w);   /* 12 Dec 2026 (speed only): the same bars stageOf reads → its answer, kept for it */
+      if (!x && ts) codes[nD] = codes[nD - 1]; }
     out = codes;
   }
   STGC.map.set(r.sym, out); return out;
@@ -7373,6 +7400,9 @@ const fin = x => typeof x === "number" && isFinite(x);
 // 8 Nov 2026 (SPEED PASS 3 — speed only): built once per stored-history state by sp3BarsGet (end of the file), every caller
 // gets its own copy; dssBarsBuild below is the unchanged builder
 function dssBars(sym){ return typeof sp3BarsGet === "function" ? sp3BarsGet(sym, dssBarsBuild) : dssBarsBuild(sym); }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the same bars WITHOUT the per-caller copy, for callers that only read them and keep
+// no reference (fpCalc, adrf50). Anything that edits its bars keeps using dssBars.
+function dssBarsRO(sym){ return typeof sp3BarsGet === "function" ? sp3BarsGet(sym, dssBarsBuild, true) : dssBarsBuild(sym); }
 function dssBarsBuild(sym){
   if (!HIST.nD || !HIST.idx) return null;
   const i = HIST.idx.get(sym), bi = HIST.idx.get(DSSC.bench); if (i == null) return null;
@@ -7957,10 +7987,20 @@ function s61Pine(x, mcap){
 }
 const S61C = {key: "", map: new Map()};
 function s61Reset(){ S61C.key = ""; }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the parts of s61Of's key that come from saved settings (MAP verdict, my marks,
+// catalysts, before-open list, grades) are re-read only when a saved value changed (store._g) or the MAP day moved (mapKey) —
+// they were parsed and re-written as text on every call, thousands of times per draw. The key's text is unchanged.
+const S61K = {g: -1, mk: null, reg: "", me: "", cat: 0, bmo: "", grades: ""};
+function s61KeySaved(){
+  const mk = mapKey();
+  if (S61K.g !== store._g || S61K.mk !== mk) { const g = store._g; S61K.reg = mapRegime().v || ""; S61K.me = JSON.stringify(s61Me()); S61K.cat = store.get("adrb.s61Cat", []).length; S61K.bmo = JSON.stringify(store.get("adrb.s61Bmo", [])); S61K.grades = JSON.stringify(s61Grades()); S61K.g = g; S61K.mk = mk; }
+  return S61K;
+}
 // one stock, every check, its list, size and flags
 function s61Of(r){
   if (!r || r.etf || !S.has.hist) return null;
-  const k = (typeof dssKey === "function" ? dssKey() : "") + "|" + (mapRegime().v || "") + "|" + (S.tape ? S.tape.bucket : "") + "|" + JSON.stringify(s61Me()) + "|" + store.get("adrb.s61Cat", []).length + "|" + CFG.grade + "|" + CFG.nlv + "|" + JSON.stringify(store.get("adrb.s61Bmo", [])) + "|" + JSON.stringify(s61Grades()) + (typeof adrfKey === "function" ? "|" + adrfKey() : "");   // 10 Nov 2026: ADR floor settings + held list (ADR FLOOR script)
+  const K = s61KeySaved();
+  const k = (typeof dssKey === "function" ? dssKey() : "") + "|" + K.reg + "|" + (S.tape ? S.tape.bucket : "") + "|" + K.me + "|" + K.cat + "|" + CFG.grade + "|" + CFG.nlv + "|" + K.bmo + "|" + K.grades + (typeof adrfKey === "function" ? "|" + adrfKey() : "");   // 10 Nov 2026: ADR floor settings + held list (ADR FLOOR script)
   if (S61C.key !== k) { S61C.key = k; S61C.map = new Map(); }
   if (S61C.map.has(r.sym)) return S61C.map.get(r.sym);
   let out = null; try { out = s61Build(r); } catch (e) { console.warn("spec 6.1", r.sym, e); out = null; }
@@ -9286,7 +9326,7 @@ const wlAll = () => { const o = store.get("adrb.watch", null); return o && Array
 const wlHas = s => wlAll().items.some(x => x.s === s);
 function wlToggle(s){ const o = wlAll(), i = o.items.findIndex(x => x.s === s); if (i >= 0) o.items.splice(i, 1); else o.items.push({s, at: Date.now()}); store.set("adrb.watch", o); wlPins(s); return i < 0; }
 function wlAdd(list){ const o = wlAll(); let n = 0; for (const s of list) if (!o.items.some(x => x.s === s)) { o.items.push({s, at: Date.now()}); n++; } store.set("adrb.watch", o); return n; }
-const wlPin = s => `<button class="wlpin ${wlHas(s) ? "on" : ""}" data-wlpin="${esc(s)}" title="${wlHas(s) ? "In My Favourites — click to remove" : "Add to My Favourites"}">${wlHas(s) ? "★" : "☆"}</button>`;
+const wlPin = s => { const on = wlHas(s); return `<button class="wlpin ${on ? "on" : ""}" data-wlpin="${esc(s)}" title="${on ? "In My Favourites — click to remove" : "Add to My Favourites"}">${on ? "★" : "☆"}</button>`; };   // 12 Dec 2026 (speed only): one look-up, not three
 function wlPins(s){ document.querySelectorAll(`[data-wlpin="${CSS.escape(s)}"]`).forEach(b => { const on = wlHas(s); b.classList.toggle("on", on); b.textContent = on ? "★" : "☆"; b.title = on ? "In My Favourites — click to remove" : "Add to My Favourites"; }); }
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-wlpin]"); if (!b) return;
@@ -14421,8 +14461,9 @@ async function dvPush(force){
   DV.t = null; if (!dvOn() || DV.busy || !S.snap) return;
   let V; try { V = dvBuild(); } catch (e) { DV.err = "couldn't build the summary"; console.warn("connector", e); return; }
   if (!V) return;
-  const k = {...V}; delete k.at; delete k.when; const body = JSON.stringify(V), h = syHash(JSON.stringify(k) + JSON.stringify(V.when.live) + V.when.files.join());
+  const k = {...V}; delete k.at; delete k.when; const h = syHash(JSON.stringify(k) + JSON.stringify(V.when.live) + V.when.files.join());
   if (!force && h === DV.h && Date.now() - DV.at < 5 * 60e3) return;
+  const body = JSON.stringify(V);   // 12 Dec 2026 (speed only): built only when something is actually sent
   DV.busy = true;
   try {
     const data = await syPack(body);
@@ -15229,9 +15270,17 @@ function frCalc(b){
   const rs = m => t >= m && fin(b.bc[t]) && fin(b.bc[t - m]) ? ((c[t] / c[t - m]) - (b.bc[t] / b.bc[t - m])) * 100 : NaN;
   return {st, lv: lv ? lv.x : NaN, kind: lv ? lv.kind : "", testDate: j0 != null ? b.dates[j0] : null, frHi, support, stopA, room, rs5: rs(5), rs20: rs(20), adrD: d, close: c[t], to: b.dates[t]};
 }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the campaign memory's "last" date for frOf's key, re-read only when the saved text
+// itself changed — it was parsed in full once per stock on every list build (three times per Watchlist draw)
+const FRL = {raw: undefined, last: ""};
+function frCampLast(){
+  let raw; try { raw = store._raw("adrb.tvlCamp").raw; } catch (e) { return tvlCampAll().last || ""; }
+  if (raw !== FRL.raw) { FRL.raw = raw; FRL.last = tvlCampAll().last || ""; }
+  return FRL.last;
+}
 function frOf(r){
   if (!r || !tvlHist()) return null;
-  const key = (typeof pbKey === "function" ? pbKey() : dssKey()) + "|" + (tvlCampAll().last || "");
+  const key = (typeof pbKey === "function" ? pbKey() : dssKey()) + "|" + frCampLast();
   if (FRX.key !== key) { FRX.key = key; FRX.m = new Map(); }
   if (FRX.m.has(r.sym)) return FRX.m.get(r.sym);
   let x = null; const sess = tvlSess();
@@ -17190,7 +17239,9 @@ function itPaint(){
   hookRun("indexTrend", sel);   // 8 Dec 2026: hook point (BOARD HOOKS) — INDEX TREND · SWING STRUCTURE adds its cards, tile tags and chart lines here
   if (typeof afterTab === "function") afterTab("itrend");
 }
-function renderIndexTrend(){ itPaint(); if (!IT.busy) itRestore().then(() => { if (S.ui.tab === "itrend") itPaint(); return itLoad(); }).catch(e => console.warn("index trend", e)); }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the second draw is for the first visit, when the kept history has just been read back;
+// once that has happened the same page (and its chart) was simply drawn twice in a row
+function renderIndexTrend(){ itPaint(); if (!IT.busy) { const had = IT.restored === true; itRestore().then(() => { IT.restored = true; if (!had && S.ui.tab === "itrend") itPaint(); return itLoad(); }).catch(e => console.warn("index trend", e)); } }
 pageOn("itrend", renderIndexTrend);
 document.addEventListener("click", ev => {
   const t = ev.target && ev.target.closest ? ev.target.closest("#tab-itrend [data-itsel], #tab-itrend [data-itall]") : null; if (!t) return;
@@ -17305,10 +17356,18 @@ function liqFold(r, x, ck, pine){
   else if (q.state === "CAUTION" && ck[1]) ck[1] = {...ck[1], v: `${ck[1].v} · liquidity CAUTION (LIQ-C) — ${q.why[0]}`};
 }
 // DS Daily: an OUT name leaves the route sections; held, campaigns, favourites and MAP's names stay (badged)
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the names with an open campaign, rebuilt only when the saved campaign memory changed —
+// it was parsed, filtered and sorted once per TradingView-list entry
+const LQC = {raw: undefined, set: null};
+function liqCampSyms(){
+  let raw; try { raw = store._raw("adrb.tvlCamp").raw; } catch (e) { return new Set(tvlCampOpen().map(c => c.s)); }
+  if (raw !== LQC.raw || !LQC.set) { LQC.set = new Set(tvlCampOpen().map(c => c.s)); LQC.raw = raw; }
+  return LQC.set;
+}
 function liqSkip(s, secK){
   if (secK === "held" || secK === "camp" || secK === "fav") return false;
   if (LISTS.held.has(s) || LISTS.focus.has(s) || (typeof MAPL !== "undefined" && (MAPL.b.has(s) || MAPL.stalk.has(s)))) return false;
-  if (typeof tvlCampOpen === "function" && tvlCampOpen().some(c => c.s === s)) return false;
+  if (typeof tvlCampOpen === "function" && liqCampSyms().has(s)) return false;
   const q = liqOf(s); return !!(q && q.state === "OUT");
 }
 const liqR = (v, d) => v == null || !isFinite(v) ? "" : +v.toFixed(d);
@@ -17947,7 +18006,7 @@ const FPX = {key: "", map: new Map()};
 function fpCalcOf(sym){
   const k = dssKey(); if (FPX.key !== k) { FPX.key = k; FPX.map = new Map(); }
   if (FPX.map.has(sym)) return FPX.map.get(sym);
-  let x = null; try { x = fpCalc(dssBars(sym)); } catch (e) { console.warn("first pullback", sym, e); x = null; }
+  let x = null; try { x = fpCalc(dssBarsRO(sym)); } catch (e) { console.warn("first pullback", sym, e); x = null; }
   FPX.map.set(sym, x); return x;
 }
 const FPB = new WeakMap();
@@ -19336,9 +19395,17 @@ document.addEventListener("input", e => {
 
 /* ---------------- badges + the "not on the board's lists" lines ---------------- */
 const mppTip = (kind, x) => [`MAP picked · ${kind === "FP" ? "First Pullback" : "Short · Former leader"}`, x.route && "route: " + x.route, x.level && "level: " + x.level, x.now && "now: " + x.now, x.trigger && "trigger: " + x.trigger, x.why && "why: " + x.why, x.catalyst && "catalyst: " + x.catalyst, x.more].filter(Boolean).join("\n");
-function mppFpTag(sym){ const c = mppCur(), x = c && mppIn(c.FP, sym); return x ? ` <span class="mpptag" title="${esc(mppTip("FP", x))}">MAP picked</span>` : ""; }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): MAP's picks for the "MAP picked" tags (read only), re-read only when the saved paper
+// log, the saved MAP import or the plan day changed — each list row parsed the whole log
+const MPPM = {a: undefined, b: undefined, p: null, c: null};
+function mppCurRO(){
+  let a, b; try { a = store._raw(MPP_K).raw; b = store._raw(MAPI_K).raw; } catch (e) { return mppCur(); }
+  const p = curPlanDay(); if (a !== MPPM.a || b !== MPPM.b || p !== MPPM.p) { MPPM.c = mppCur(); MPPM.a = a; MPPM.b = b; MPPM.p = p; }
+  return MPPM.c;
+}
+function mppFpTag(sym){ const c = mppCurRO(), x = c && mppIn(c.FP, sym); return x ? ` <span class="mpptag" title="${esc(mppTip("FP", x))}">MAP picked</span>` : ""; }
 function mppFpTrTag(o){ const d = o && o.s1 ? mppLog().d[o.s1] : null, x = d && mppIn(d.FP, o.s); return x ? ` <span class="mpptag" title="${esc(mppTip("FP", x) + "\nfor " + o.s1)}">MAP picked</span>` : ""; }
-function mppFsTag(sym){ const c = mppCur(), x = c && mppIn(c.FS, sym); if (!x) return ""; const rl = [x.route, x.level].filter(Boolean).join(" @ ");
+function mppFsTag(sym){ const c = mppCurRO(), x = c && mppIn(c.FS, sym); if (!x) return ""; const rl = [x.route, x.level].filter(Boolean).join(" @ ");
   return ` <span class="mpptag" title="${esc(mppTip("FS", x))}">MAP picked${rl ? ` · ${esc(rl)}` : ""}</span>`; }
 const mppTk = s => `<span class="tk" data-sym="${esc(s)}">${esc(s)}</span>`;
 // First Pullback: MAP's FP names that aren't Ready / On deck on the board's whole-file lists, with the board's verdict
@@ -19880,7 +19947,7 @@ const sp3SigSame = (a, b) => a === b || (!!a && !!b && a.length === b.length && 
 function sp3BarsCopy(m){
   return {...m, c: m.c.slice(), o: m.o.slice(), h: m.h.slice(), l: m.l.slice(), v: m.v.slice(), bc: m.bc.slice(), bi: m.bi.slice(), bcAll: m.bcAll.slice(), dates: m.dates.slice()};
 }
-function sp3BarsGet(sym, build){
+function sp3BarsGet(sym, build, ro){   // ro (12 Dec 2026, speed only): the caller only reads → the kept bars themselves, no copy
   if (!HIST.nD || !HIST.idx || typeof spdKey !== "function") return build(sym);
   const key = spdKey(), B = SP3.bars;
   if (B.key !== key || B.sb !== (typeof SB !== "undefined" ? SB.splits : null) || B.ts !== todaySource) { B.key = key; B.sb = typeof SB !== "undefined" ? SB.splits : null; B.ts = todaySource; B.map = new Map(); }
@@ -19888,7 +19955,7 @@ function sp3BarsGet(sym, build){
   let m;
   if (e && sp3SigSame(e.sig[0], sig[0]) && sp3SigSame(e.sig[1], sig[1]) && e.sig[2] === sig[2]) { m = e.m; SP3.stats.barsHit++; }
   else { m = build(sym); B.map.set(sym, {m, sig}); SP3.stats.barsMiss++; }
-  return m ? sp3BarsCopy(m) : m;
+  return m && !ro ? sp3BarsCopy(m) : m;
 }
 </script>
 <script>
@@ -21231,7 +21298,7 @@ function adrfDv20(bars, day){
 function adrf50(sym){
   const k = dssKey(); if (ADRX.key !== k) { ADRX.key = k; ADRX.map = new Map(); }
   if (ADRX.map.has(sym)) return ADRX.map.get(sym);
-  let v = null; try { const b = dssBars(sym); if (b && b.n >= ADRF_T.n50) v = adrfAdr(b.h, b.l, b.c, b.n - 1, ADRF_T.n50); } catch (e) { v = null; }
+  let v = null; try { const b = dssBarsRO(sym); if (b && b.n >= ADRF_T.n50) v = adrfAdr(b.h, b.l, b.c, b.n - 1, ADRF_T.n50); } catch (e) { v = null; }
   ADRX.map.set(sym, v); return v;
 }
 function adrfOf(r){
@@ -22084,7 +22151,15 @@ hookOn("map", "mapV411", (ph, hx) => { if (ph === "parse") mpsParse(hx); else if
 
 /* ---------------- on screen ---------------- */
 // the D-line check for one name (current import only)
-function mpsDOf(sym){ const m = mpsCur(); if (!m || !m.items || !m.items[sym] || m.items[sym].l !== "S") return null; return mpsDLevel(sym, m.items[sym].clear); }
+// 12 Dec 2026 (SPEED PASS 4 — speed only): the current MAP import for callers that only READ it, re-parsed only when the saved
+// text or the plan day changed — the flags of every table row asked for it, one full parse per row per draw
+const MPSM = {raw: undefined, p: null, m: null};
+function mpsCurRO(){
+  let raw; try { raw = store._raw(MAPI_K).raw; } catch (e) { return mpsCur(); }
+  const p = curPlanDay(); if (raw !== MPSM.raw || p !== MPSM.p) { MPSM.m = mpsCur(); MPSM.raw = raw; MPSM.p = p; }
+  return MPSM.m;
+}
+function mpsDOf(sym){ const m = mpsCurRO(); if (!m || !m.items || !m.items[sym] || m.items[sym].l !== "S") return null; return mpsDLevel(sym, m.items[sym].clear); }
 // Watchlist notes (wlGroups' mk): Held = MAP's why / now; MAP On deck = the level check when it differs
 function mpsWlNote(sym, src){
   if (src === "H") { const m = mpsCur(), n = m && m.Hn ? m.Hn[sym] : null; return n ? `MAP (held): ${[n.why, n.now].filter(Boolean).join(" · ")}` : ""; }
@@ -22263,8 +22338,8 @@ function valRulesVer(){
 }
 FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch", "Wind Score", "Wind Rank", "Wind Pts", "Liq Pts", "Stage Pts"],   // 8 Dec 2026: + the five Wind order columns (WIND ORDER — SECOND COLUMN script, woFeedCells) — the same entry, so the tail of the feed travels together
     // 2 Dec 2026: + the five Pullback Watch columns (PULLBACK WATCH script, pwFeedCells) — the same entry, so the tail of the feed travels together
-  prep: () => ({rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null, wo: typeof woFeedPrep === "function" ? woFeedPrep() : null}),
-  cells: (o, P) => [valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""]), ...(typeof woFeedCells === "function" ? woFeedCells(o, P && P.wo) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
+  prep: () => ({rv: (() => { try { return valRulesVer(); } catch (e) { return null; } })(), rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null, wo: typeof woFeedPrep === "function" ? woFeedPrep() : null}),
+  cells: (o, P) => [P && P.rv != null ? P.rv : valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""]), ...(typeof woFeedCells === "function" ? woFeedCells(o, P && P.wo) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
 // grey out the list-changing controls while frozen
 const VALF_SEL = '[data-s="wPreset"],[data-w],[data-s="normADR"],[data-s="bench"],[data-s="groupBy"],[data-s="minGroup"],#adrfFloor,#adrfMega,[data-lptol],#thBy button,#thMin';
 function valGrey(root){
@@ -22546,8 +22621,9 @@ const VAL_RV = "adrb.mapLogRv";
 function valMlRv(d){ try { return (store.get(VAL_RV, {}) || {})[d] || ""; } catch (e) { return ""; } }
 hookOn("all", "validationTrackerRv", ph => {
   if (ph !== "after") return;
-  try { const log = store.get(MLOG, {}) || {}, rv = store.get(VAL_RV, {}) || {}, arch = store.get("adrb.mapLogArch", null); let ch = false;
+  try { const arch = store.get("adrb.mapLogArch", null); let ch = false;
     if (!arch) return;                                         // only rows logged after the archive + reset carry it
+    const log = store.get(MLOG, {}) || {}, rv = store.get(VAL_RV, {}) || {};   // 12 Dec 2026 (speed only): read only when needed
     for (const d of Object.keys(log)) if (!rv[d] && d >= arch.from) { rv[d] = valRulesVer(); ch = true; }
     if (ch) store.set(VAL_RV, rv); } catch (e) {}
 });
@@ -24823,7 +24899,7 @@ const gbkOf = name => typeof dsgActive === "function" && !dsgActive() ? null : G
 const gbkTip = k => `${GBK[k.k][0]}${k.k2 ? ` (also ${GBK[k.k2][0].toLowerCase()})` : ""}: ${GBK[k.k][2]}. Tends to lead when ${GBK[k.k][3]}. Claude's sorting of the groups — a label only, no list or rank uses it`;
 function gbkThemes(){
   const tab = $("tab-themes"); if (!tab) return; let n = 0;
-  tab.querySelectorAll("[data-gopen]").forEach(el => { if (!(el instanceof HTMLElement)) return; const at = el.tagName === "TR" ? el.querySelector("td.sym") : el; if (!at) return;
+  tab.querySelectorAll("[data-gopen]").forEach(el => { if (!(el instanceof HTMLElement)) return; const at = el.tagName === "TR" ? el.querySelector("td.sym") : el.classList.contains("br") ? el.querySelector(".nm") || el : el; if (!at) return;   // 12 Dec 2026 (fix): a Breadth row is a grid — the word goes inside its name cell, or it becomes a column of its own and pushes the bars off
     const k = gbkOf(el.dataset.gopen); if (!k) return; n++; if (at.dataset.gbk) return;
     at.dataset.gbk = GBK[k.k][0]; at.dataset.gbkc = k.k; at.title = (at.title ? at.title + " · " : "") + gbkTip(k); });
   let lg = $("gbkLegend"); if (!lg) { const at = tab.querySelector("p.lede"); if (!at) return;
@@ -24896,6 +24972,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 [data-gbkc="M"]::before,#gbkLegend .gbkl[data-gbkc="M"]{background:#8a5a2b}
 #gbkLegend .gbkl::before{content:none}
 .twg[data-gbk]::after{content:" · " attr(data-gbk)}
+#thBreadth .nm[data-gbkc]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#thBreadth .br:has(.nm[data-gbkc]){grid-template-columns:minmax(190px,290px) 1fr 92px 34px !important}
 .gbtg{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:18px;align-items:start}.gbtplot{width:100%;height:auto;display:block}
 .gbtr{display:grid;grid-template-columns:86px 62px minmax(110px,1fr) minmax(110px,1fr) minmax(0,2.2fr);gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
 .gbtr .gbkl{display:inline-block;font-size:10px;line-height:1.4;font-weight:600;padding:0 5px;border-radius:3px;color:#fff;white-space:nowrap;justify-self:start;cursor:help}
@@ -24987,11 +25064,14 @@ function feedBoth(){
      --crit, the stage colours, RS chips, status pills, charts. --up-soft itself is left alone (other things use it).
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: none. No override.
      One <style id="zenDarkCss"> appended at load; take the script out to go back.
+   12 Dec 2026, later (Eugene: "make the dark theme a tad bit darker, fonts and text are fine as of their current
+   color"): the page, card, line and chip backgrounds one step darker (page #0d0d0c → #090908, cards #191a18 → #131412,
+   and the rest in step). Text (--ink), the sage highlight, the gold headings and every signal colour are unchanged.
    ===================================================================== */
 (function zenDark(){
   try {
     if (document.getElementById("zenDarkCss")) return;
-    const vars = "--page:#0d0d0c;--surface:#191a18;--surface-2:#20221f;--surface-3:#282a26;--line:#2d2f2a;--line-strong:#3c3f38;--chip:#282a26;--accent:#8fbf9a;--ink:#f7f5ee";
+    const vars = "--page:#090908;--surface:#131412;--surface-2:#191b18;--surface-3:#20221f;--line:#272925;--line-strong:#363932;--chip:#20221f;--accent:#8fbf9a;--ink:#f7f5ee";
     const rules = P => `${P}{${vars}}
 ${P} #tabs button.on{background:color-mix(in oklab,var(--accent) 20%,var(--surface))}
 ${P} .seg button.on,${P} .btn.primary,${P} .adb.adm,${P} #tabs button [class="cnt"]{color:#11130f}
@@ -25001,6 +25081,313 @@ ${P} #tabs .nvh span{color:var(--accent)}`;
     const st = document.createElement("style"); st.id = "zenDarkCss"; st.textContent = css; document.head.appendChild(st);
   } catch (e) { console.warn("zen obsidian dark colours", e); }
 })();
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   LEADERSHIP PAGE — SHARE OF STOCKS LEADING / MEDIOCRE / LAGGING, BY THEME (12 Dec 2026) — DISPLAY ONLY. On a 2-week
+   trial (docs/trials.md).
+   Eugene, 12 Dec 2026 (with a "Market leadership" picture: 855 classified stocks, 22 industries, bars of the share
+   leading / mediocre / lagging): "I want you to add this as a section under themes … I want this help me digest sector
+   strength quickly. If possible it can be a standalone page. Instead of a continuous scrolling one under themes … I
+   want it to be sector based as the current groups might be too granular". On the definition: "Yes it's the exact same
+   definition" (the board's own Trend label). On the basis: "I wouldn't mind the presentation basis our groups. But I
+   would want something slightly less detailed as a 100+ groups would make it difficult to identify a theme feel."
+   Then: "Add the AI complex line, go ahead and build."
+   - A page of its own, "Leadership", in the side menu right after Themes. Every stock in the file that has a Trend
+     label counts once and equally: Lead = 9 EMA above 21 EMA above 50 SMA · Lag = 9 EMA below 21 EMA below 50 SMA ·
+     Mediocre = anything else (r.trend, the COMPUTE script — read here, never changed). Stocks without the three lines
+     are left out.
+   - Top strip: the whole file's share leading / mediocre / lagging. Then one tile per bucket, in three blocks: the
+     largest share sets the bucket's label, a tie for the largest goes to Mediocre (the picture's rule). A tile shows
+     the stock count, the median 1-month return (Performance % 1 month from the file), the bar and the three shares.
+     Order: Leading by share leading, Mediocre by leading minus lagging, Lagging by share lagging (weakest first).
+     Buckets under the minimum size (10 stocks, a display default; the picture's "10+ stocks") sit in a last block.
+   - Bucket = "Themes" (default): the 28 themes over the board's own stock groups — a stock's theme is the one the feed
+     already carries (tasTheme: the classification list first, the Industry column for unlisted names). Switch:
+     "Groups" (our own stock groups; an unlisted name falls back to its Industry) or "TradingView sector" (the file's
+     Sector column). The switch is this page's own; it never touches the board's Group by setting.
+   - "AI complex" line on top: one extra tile summing the stock groups that live off AI spending (MKL_AI — chips,
+     foundries and chip equipment, memory, optical, AI hosting and servers, the software giants and data / AI software,
+     data-centre power equipment and power producers). Claude's pick of groups, a reading aid; Eugene can change any
+     line. Its stocks also stay in their own themes, so it is an overlay, not a 29th theme.
+   - Click a tile: what is inside it (a theme's groups, a sector's industries), and its strongest leaders and weakest
+     laggards by RS (click a ticker for its panel).
+   - "Leading" here means most of the bucket's stocks are in an uptrend stack. It is not the Themes page's "Leading"
+     group state (relative strength, and getting stronger). The page says so.
+   - Always the whole file: the filter bar and the playbook never change it. Never changes group strength, states,
+     ranks, lists, order, sizes, the feed, the Board log, snapshots or anything MAP reads. MAP makes the market call.
+   Storage NEW: adrb.mklBy ("theme" default · "group" · "sector"), adrb.mklMin (minimum stocks, default 10). No CFG /
+   hash keys. Hook points: pageOn("lead") only — no override. Test: tools/board-leadership-test.js.
+   12 DEC 2026, LATER — "RETURNS" VIEW (display only, same trial). Eugene, with a picture of a theme tracker (four
+   panels — Today / 1W / 1M / 3M — one bar per theme, best first): "do you think we can have a theme section also using
+   that 28 or adding the additional 2 data center reit and nuclear as well? i think the screenshot type would fit well
+   with the 30. (i want this)". A "Trend share · Returns" switch on this page. Returns = four panels, each one bar per
+   line, best first: the 28 themes (Nuclear / uranium is already one of them) plus two overlay lines, AI complex and
+   Data-centre REITs (the "Data-centre & tower REITs" group; its stocks also stay in Real estate). A line's number is
+   the median return of its stocks over the panel's timeframe (every stock in the file counts equally — the same
+   median-of-members the Themes page uses), not an ETF's return. A line with under 3 stocks is listed last without a
+   bar. Each panel has its own timeframe picker (the file's timeframes; default Today, 1 week, 1 month, 3 months).
+   Click a line for what is inside it. Storage NEW: adrb.mklView ("ret"; absent = Trend share), adrb.mklHz (the four
+   panels' timeframes). Changes no number anywhere else.
+   12 DEC 2026, LATER STILL — "BOARD READ" ON THE TODAY PAGE (display only, own trial row). Eugene: "do you reckon, we
+   would be able to get some kind of prepared statement basis the flow on the board of the current interpretation";
+   Claude offered a statement written by plain rules from the board's own numbers (no AI, no news, no new host);
+   Eugene: "statement on the today page". Card #mklRead right under the MAP / environment card: four short sentences
+   from this page's numbers — (1) the share of stocks leading / mediocre / lagging, with "more in uptrends" / "more in
+   downtrends" when the two differ by MKL_READ.gap points (10, a display default), else "about even"; (2) how many
+   themes (minimum size as on the page's default, 10 stocks) are Leading / Mediocre / Lagging, the three strongest
+   and the three weakest; (3) how many themes are up over 1 month and today, with the best and worst; (4) the AI
+   complex line. Fixed rules, same words for the same numbers. It never names a regime, never sizes anything and
+   says so: MAP makes the market call. Hooks: "tab" + "all" (no override). Storage: none.
+   12 DEC 2026, SORTING (display only, same trial). Eugene, offered (1) a sort switch per Returns panel plus a way to
+   line all four panels up on one panel's order and (2) sortable headings in the "what is inside" box: "1&2".
+   (1) Each Returns panel gets an order picker — Best first (the default), Worst first, A to Z — and the view gets
+   "Line up on": Off, or one of the four panels; while set, every panel lists its lines in that panel's order, so a
+   theme sits on the same row across the four timeframes. Lines without a number stay last. (2) The inside box's
+   list gets headings — name, Stocks, Leading, Mediocre, Lagging, 1M — click one to sort by it, click again to flip;
+   the default stays "strongest mix first" (share leading minus share lagging). Order only: no number changes.
+   Storage NEW: adrb.mklSort ({s: the four panels' orders, lock: panel number or null}). The inside box's sort lasts
+   until the page is reloaded.
+   ===================================================================== */
+const MKL = {min: 10, mins: [3, 5, 10, 20], top: 6, by: [["theme", "Themes"], ["group", "Groups"], ["sector", "TradingView sector"]]};
+// AI complex: board stock-group codes (DSG_GROUPS) — Claude's pick, a reading aid
+const MKL_AI = new Set(["SEMI-AI", "SEMI-FAB", "SEMI-EQUIP", "MEMORY", "OPTICAL", "NEOCLOUD", "AI-SERVERS", "SW-PLATFORM", "DATA-SW", "ELEC-EQUIP", "POWER-GEN"]);
+const MKL_DC = new Set(["REIT-DC-TOWER"]);   // the Data-centre REITs line (Returns view)
+const MKL_RET = {hz: ["today", "p1w", "p1m", "p3m"], min: 3};
+const MKLS = {open: null, ropen: null, isort: null};   // isort = {k, d} for the inside box's list; null = strongest mix first
+const MKL_ORD_R = [["best", "Best first"], ["worst", "Worst first"], ["az", "A to Z"]];
+function mklSortCfg(){ let o = null; try { o = store.get("adrb.mklSort", null); } catch (e) {} const n = MKL_RET.hz.length, ok = v => MKL_ORD_R.some(x => x[0] === v);
+  const s = o && Array.isArray(o.s) && o.s.length === n ? o.s.map(v => ok(v) ? v : "best") : Array(n).fill("best"), lock = o && Number.isInteger(o.lock) && o.lock >= 0 && o.lock < n ? o.lock : null; return {s, lock}; }
+// the inside box's list: sort keys (PURE)
+const MKL_IS = {name: x => x.name, n: x => x.n, pL: x => x.pL, pM: x => x.pM, pG: x => x.pG, m1: x => x.m1};
+function mklInsideSort(sub, st){
+  if (!st || !MKL_IS[st.k]) return sub.sort((a, b) => (b.pL - b.pG) - (a.pL - a.pG) || b.n - a.n || a.name.localeCompare(b.name));
+  const f = MKL_IS[st.k]; return sub.sort((a, b) => { const va = f(a), vb = f(b); if (va == null || vb == null) return (va == null) - (vb == null) || a.name.localeCompare(b.name);
+    return (typeof va === "string" ? st.d * va.localeCompare(vb) : st.d * (va - vb)) || a.name.localeCompare(b.name); });
+}
+const mklView = () => { try { return store.get("adrb.mklView", "share") === "ret" ? "ret" : "share"; } catch (e) { return "share"; } };
+const mklIsDC = r => { const g = typeof dsgOf === "function" ? dsgOf(r.sym) : null; return !!g && MKL_DC.has(g[0]); };
+// the four panels' timeframes: stored picks, each kept only while the file has that timeframe
+function mklHz(){ const av = (S.hzAvail || []).map(h => h.k); if (!av.length) return []; let a = null; try { a = store.get("adrb.mklHz", null); } catch (e) {}
+  if (!Array.isArray(a) || a.length !== MKL_RET.hz.length) a = MKL_RET.hz; return a.map((k, i) => av.includes(k) ? k : av.includes(MKL_RET.hz[i]) ? MKL_RET.hz[i] : null).filter(Boolean); }
+const mklBy = () => { let v = "theme"; try { v = store.get("adrb.mklBy", "theme"); } catch (e) {} return MKL.by.some(b => b[0] === v) ? v : "theme"; };
+const mklMin = () => { let v = MKL.min; try { v = +store.get("adrb.mklMin", MKL.min); } catch (e) {} return MKL.mins.includes(v) ? v : MKL.min; };
+const mklIsAI = r => { const g = typeof dsgOf === "function" ? dsgOf(r.sym) : null; return !!g && MKL_AI.has(g[0]); };
+const mklKey = by => by === "sector" ? r => r.sector || "No sector" : by === "group" ? r => (typeof dsGroupName === "function" ? dsGroupName(r) : r.industry) || "No group"
+  : r => { const id = typeof tasTheme === "function" ? tasTheme(r.sym, r.industry).id : 0; return id && id !== 99 ? tasName(id) : "No theme"; };
+// what a tile opens into: a theme's (or the AI line's) groups, a sector's industries; a group has nothing under it
+const mklSubKey = by => by === "group" ? null : by === "sector" ? r => r.industry || "No industry" : r => (typeof dsGroupName === "function" ? dsGroupName(r) : r.industry) || "No group";
+/* ---------- maths (PURE: rows in, counts out) ---------- */
+// the largest share sets the label; a tie for the largest goes to Mediocre
+function mklLabel(l, m, g){ const mx = Math.max(l, m, g); if (!(mx > 0)) return "—"; return (l === mx) + (m === mx) + (g === mx) > 1 ? "Mediocre" : l === mx ? "Leading" : g === mx ? "Lagging" : "Mediocre"; }
+function mklTally(rows){
+  let l = 0, m = 0, g = 0; const p = [];
+  for (const r of rows) { if (r.trend === "Lead") l++; else if (r.trend === "Lag") g++; else if (r.trend === "Mediocre") m++; else continue; if (r.perf1m != null && isFinite(r.perf1m)) p.push(r.perf1m); }
+  const n = l + m + g; return {n, lead: l, med: m, lag: g, pL: n ? l / n * 100 : 0, pM: n ? m / n * 100 : 0, pG: n ? g / n * 100 : 0, m1: median(p), label: mklLabel(l, m, g)};
+}
+function mklGroup(rows, keyOf){
+  const by = new Map(); for (const r of rows) { if (r.trend !== "Lead" && r.trend !== "Lag" && r.trend !== "Mediocre") continue; const k = keyOf(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  return [...by].map(([name, m]) => ({name, rows: m, ...mklTally(m)}));
+}
+const MKL_ORD = {Leading: (a, b) => b.pL - a.pL || b.n - a.n, Mediocre: (a, b) => (b.pL - b.pG) - (a.pL - a.pG) || b.n - a.n, Lagging: (a, b) => b.pG - a.pG || b.n - a.n};
+function mklSplit(rows, keyOf, min){
+  const all = mklGroup(rows, keyOf), sec = {Leading: [], Mediocre: [], Lagging: []}, small = [];
+  for (const x of all) (x.n >= min && sec[x.label] ? sec[x.label] : small).push(x);
+  for (const k of Object.keys(sec)) sec[k].sort((a, b) => MKL_ORD[k](a, b) || a.name.localeCompare(b.name));
+  small.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  return {sec, small, shown: all.length - small.length};
+}
+function mklModel(){
+  const rows = S.stocks || [], by = mklBy(), min = mklMin(), X = mklSplit(rows, mklKey(by), min), aiRows = rows.filter(mklIsAI);
+  return {by, min, tot: mklTally(rows), ...X, ai: aiRows.length ? {name: "AI complex", rows: aiRows, ...mklTally(aiRows)} : null};
+}
+/* ---------- view ---------- */
+const MKL_C = {Leading: "l", Mediocre: "m", Lagging: "g"};
+const mklPct = v => Math.round(v) + "%";
+const mklBar = x => `<span class="mklbar" role="img" aria-label="${mklPct(x.pL)} leading, ${mklPct(x.pM)} mediocre, ${mklPct(x.pG)} lagging">${x.lead ? `<i class="l" style="width:${x.pL}%"></i>` : ""}${x.med ? `<i class="m" style="width:${x.pM}%"></i>` : ""}${x.lag ? `<i class="g" style="width:${x.pG}%"></i>` : ""}</span>`;
+const mklShares = x => `<span class="mklp"><span class="l">${mklPct(x.pL)}</span><span class="m">${mklPct(x.pM)}</span><span class="g">${mklPct(x.pG)}</span></span>`;
+const mklM1 = x => x.m1 == null ? "" : `1M ${pc(x.m1, 2)}`;
+const mklTip = x => `${x.name}: ${x.lead} leading · ${x.med} mediocre · ${x.lag} lagging of ${x.n} stocks${x.m1 == null ? "" : ` · median 1-month return ${pc(x.m1, 2)}`} · click to see what is inside`;
+function mklTile(x, key){
+  return `<div class="mklt${MKLS.open === key ? " sel" : ""}" data-mkl="${esc(key)}" data-mkll="${esc(x.label)}" title="${esc(mklTip(x))}"><div class="mkln">${esc(x.name)}</div>
+    <div class="mklm"><span>${x.n} stock${x.n === 1 ? "" : "s"}</span><span>${mklM1(x)}</span></div>${mklBar(x)}${mklShares(x)}</div>`;
+}
+// what is inside a tile: its groups / industries, then its strongest leaders and weakest laggards by RS
+function mklInside(x, by, ai){
+  const sk = ai ? mklSubKey("theme") : mklSubKey(by), sub = sk ? mklInsideSort(mklGroup(x.rows, sk), MKLS.isort) : [];
+  const st = MKLS.isort, hd = (k, l, t) => `<span data-mklis="${k}" class="${st && st.k === k ? "on" : ""}" title="${esc(t)} · click to sort, click again to flip">${l}${st && st.k === k ? (st.d > 0 ? " ▲" : " ▼") : ""}</span>`;
+  const isG = n => (S.groups || []).some(g => g.name === n);
+  const subH = sub.length > 1 || (sub.length === 1 && sub[0].name !== x.name) ? `<div class="mkls"><div class="mklsr mklsh small">${hd("name", "Name", "A to Z")}${hd("n", "#", "Stocks in it")}<span class="dim">${st ? `<a data-mklis="">strongest mix first</a>` : "strongest mix first"}</span><span class="mklp">${hd("pL", "Lead", "Share leading")}${hd("pM", "Med", "Share mediocre")}${hd("pG", "Lag", "Share lagging")}</span>${hd("m1", "1M", "Median 1-month return")}</div>${sub.map(s => `<div class="mklsr" data-mklsub="${esc(s.name)}" title="${esc(`${s.lead} leading · ${s.med} mediocre · ${s.lag} lagging of ${s.n}`)}"><span class="mklsn"${isG(s.name) ? ` data-gopen="${esc(s.name)}"` : ""}>${esc(s.name)}</span><span class="small dim">${s.n}</span>${mklBar(s)}${mklShares(s)}<span class="small mkls1">${s.m1 == null ? "" : pc(s.m1, 1)}</span></div>`).join("")}</div>` : "";
+  const rs = r => r.rs ?? -1, tk = r => `<span class="tk" data-sym="${esc(r.sym)}" title="${esc(`${r.desc || r.sym} · ${mklKey("group")(r)} · RS ${r.rs ?? "—"}${r.perf1m == null ? "" : ` · 1M ${pc(r.perf1m, 1)}`}`)}">${esc(r.sym)} <b>${r.rs ?? "—"}</b></span>`;
+  const L = x.rows.filter(r => r.trend === "Lead").sort((a, b) => rs(b) - rs(a) || a.sym.localeCompare(b.sym)).slice(0, MKL.top), G = x.rows.filter(r => r.trend === "Lag").sort((a, b) => rs(a) - rs(b) || a.sym.localeCompare(b.sym)).slice(0, MKL.top);
+  const what = ai ? "stock groups" : by === "sector" ? "industries" : "stock groups";
+  return `<div class="mkli" id="mklInside"><div class="mklih"><b>${esc(x.name)}</b> <span class="small dim">${x.n} stocks · ${x.lead} leading · ${x.med} mediocre · ${x.lag} lagging${x.m1 == null ? "" : ` · median 1-month ${pc(x.m1, 2)}`}</span>
+      ${!ai && by === "sector" && x.name !== "No sector" ? `<a class="small" data-sector-go="${esc(x.name)}" title="Stocks today, with the ranked table filtered to this sector">Open in Stocks today →</a>` : ""}<a class="small" data-mklclose="1">Close</a></div>
+    ${subH ? `<div class="small dim mklil">Its ${what}${sub.some(s => isG(s.name)) ? " · click a group for its panel" : ""}</div>${subH}` : ""}
+    <div class="mklnm"><div><div class="small dim">Strongest leaders (Lead trend, highest RS)</div><div data-mklnames="lead">${L.map(tk).join("") || `<span class="small dim">None.</span>`}</div></div>
+      <div><div class="small dim">Weakest laggards (Lag trend, lowest RS)</div><div data-mklnames="lag">${G.map(tk).join("") || `<span class="small dim">None.</span>`}</div></div></div></div>`;
+}
+function mklHTML(){
+  const V = mklView(), M = mklModel(), T = M.tot, byName = MKL.by.find(b => b[0] === M.by)[1].toLowerCase();
+  if (!T.n) return `<div class="card g1"><div class="bd"><div class="empty">No stock in this file has the 9 EMA, 21 EMA and 50 SMA columns, so there is nothing to classify.</div></div></div>`;
+  const find = k => k === "ai:" ? M.ai : [...M.sec.Leading, ...M.sec.Mediocre, ...M.sec.Lagging, ...M.small].find(x => "b:" + x.name === k) || null;
+  const openX = MKLS.open ? find(MKLS.open) : null; if (MKLS.open && !openX) MKLS.open = null;
+  const inside = L => openX && L.includes(openX) ? mklInside(openX, M.by, false) : "";
+  const block = (k, L) => `<div class="mklsec" data-mklsec="${k}"><h3 class="mklh ${MKL_C[k]}">${k} <span>· ${L.length}</span></h3>${L.length ? `<div class="mklgrid">${L.map(x => mklTile(x, "b:" + x.name)).join("")}</div>${inside(L)}` : `<div class="small dim" style="padding:6px 0 2px">None.</div>`}</div>`;
+  const head = `<div class="card g1" id="mklHead"><div class="bd"><div class="mkltop"><div><h2 class="mklttl">Market leadership</h2><div class="small dim" id="mklN">${T.n} classified stocks${S.stocks.length > T.n ? ` · ${S.stocks.length - T.n} left out (no 9 / 21 / 50 lines)` : ""}</div></div>
+      <div class="mkltot"><div class="mklnum">${["Leading", "Mediocre", "Lagging"].map((k, i) => `<div data-mkltot="${k}"><b class="${MKL_C[k]}">${[T.pL, T.pM, T.pG][i].toFixed(1)}%</b><span>${k} (${[T.lead, T.med, T.lag][i]})</span></div>`).join("")}</div>${mklBar(T)}</div></div>
+    <div class="mklctl"><span class="lbl">View</span><span class="seg" id="mklView"><button data-v="share" class="${V === "share" ? "on" : ""}" title="Share of each theme's stocks leading, mediocre, lagging">Trend share</button><button data-v="ret" class="${V === "ret" ? "on" : ""}" title="Median return of each theme's stocks: four panels, best first">Returns</button></span>
+      ${V === "ret" ? `<span class="small dim">Median return of each theme's stocks · four timeframes side by side · click a line to see what is inside</span>` : `<span class="lbl">Group by</span><span class="seg" id="mklBy">${MKL.by.map(([k, l]) => `<button data-k="${k}" class="${M.by === k ? "on" : ""}">${l}</button>`).join("")}</span>
+      <span class="lbl">Minimum size</span><select id="mklMin" title="Buckets with fewer classified stocks sit in the last block">${MKL.mins.map(v => `<option value="${v}" ${v === M.min ? "selected" : ""}>${v}+ stocks</option>`).join("")}</select>
+      <span class="small dim">${M.shown} ${byName} with ${M.min}+ stocks · strongest leaders first, weakest laggards first · always the whole file, filters don't change it</span>`}</div></div></div>`;
+  if (V === "ret") return `${head}<div class="card g1" id="mklBody"><div class="bd">${mklRetHTML()}</div></div>`;
+  const ai = M.ai ? `<div class="mklsec" data-mklsec="ai"><div class="mklai">${mklTile(M.ai, "ai:")}<div class="small dim">AI complex = every stock in the groups that live off AI spending: chips, foundries and chip equipment, memory, optical, AI hosting and servers, the software giants and data / AI software, data-centre power equipment and power producers. Label: <b class="${MKL_C[M.ai.label] || ""}">${esc(M.ai.label)}</b>. These stocks also count in their own themes below. Claude's pick of groups, a reading aid.</div></div>${openX === M.ai ? mklInside(M.ai, M.by, true) : ""}</div>` : "";
+  const small = M.small.length ? `<div class="mklsec mklsm" data-mklsec="small"><h3 class="mklh">Under ${M.min} stocks <span>· ${M.small.length} · too few names for a steady read</span></h3><div class="mklgrid">${M.small.map(x => mklTile(x, "b:" + x.name)).join("")}</div>${inside(M.small)}</div>` : "";
+  return `${head}<div class="card g1" id="mklBody"><div class="bd">${ai}${block("Leading", M.sec.Leading)}${block("Mediocre", M.sec.Mediocre)}${block("Lagging", M.sec.Lagging)}${small}
+    <div class="small dim mklfoot">Bars show the share leading, mediocre and lagging. The largest share sets the label; ties go to Mediocre. Leading = 9 EMA above 21 EMA above 50 SMA · Lagging = 9 EMA below 21 EMA below 50 SMA · Mediocre = anything else (the Trend column). 1M is the median one-month return. Each stock counts equally, so small buckets swing on single names.
+      "Leading" here is about trend, not the Themes page's group state (relative strength): a theme can be Leading here and Weakening there. A read of this file, not the market call — MAP makes that.</div></div></div>`;
+}
+/* ---------- Returns view ---------- */
+// PURE: one line per theme + the two overlay lines; v[k] = median return of the line's stocks on timeframe k (null under min stocks with a number)
+function mklRetLines(rows, keyOf, hz, min){
+  const by = new Map(); for (const r of rows) { const k = keyOf(r); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  const mk = (key, name, R, over) => { const v = {}, n = {}; for (const h of hz) { const a = R.map(h.get).filter(x => x != null && isFinite(x)); n[h.k] = a.length; v[h.k] = a.length >= min ? median(a) : null; } return {key, name, rows: R, cnt: R.length, over, v, n}; };
+  const L = [...by].map(([name, R]) => mk("b:" + name, name, R, false)), ai = rows.filter(mklIsAI), dc = rows.filter(mklIsDC);
+  if (ai.length) L.push(mk("ai:", "AI complex", ai, true)); if (dc.length) L.push(mk("dc:", "Data-centre REITs", dc, true));
+  return L;
+}
+// PURE: lines without a number always last; mode best (default) / worst / az
+const mklRetSort = (L, k, mode) => [...L].sort((a, b) => (a.v[k] == null) - (b.v[k] == null) || (mode === "az" ? 0 : mode === "worst" ? (a.v[k] ?? 0) - (b.v[k] ?? 0) : (b.v[k] ?? 0) - (a.v[k] ?? 0)) || a.name.localeCompare(b.name));
+function mklRetHTML(){
+  const ks = mklHz(), av = S.hzAvail || [], hz = av.filter(h => ks.includes(h.k)); if (!ks.length) return `<div class="empty">This file has no return columns.</div>`;
+  const L = mklRetLines(S.stocks || [], mklKey("theme"), hz, MKL_RET.min), nT = L.filter(x => !x.over).length;
+  const SC = mklSortCfg(), lock = SC.lock != null && SC.lock < ks.length ? SC.lock : null, lockOrd = lock == null ? null : mklRetSort(L, ks[lock], SC.s[lock]);
+  const panel = (k, i) => { const h = av.find(x => x.k === k), S2 = lockOrd && i !== lock ? lockOrd : mklRetSort(L, k, SC.s[i]), mx = Math.max(0.01, ...S2.map(x => Math.abs(x.v[k] ?? 0)));
+    return `<div class="mklrp" data-mklrp="${i}" data-hz="${k}"><div class="mklrh"><b>Theme returns${lock === i ? ` <span class="small dim">· the others follow this order</span>` : ""}</b><span>${lockOrd && i !== lock ? `<span class="small dim" data-mklfollow="${lock}">in panel ${lock + 1}'s order</span>` : `<select data-mklord="${i}" title="This panel's order">${MKL_ORD_R.map(([v, l]) => `<option value="${v}" ${SC.s[i] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`} <select data-mklhz="${i}" title="This panel's timeframe">${av.map(x => `<option value="${x.k}" ${x.k === k ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></span></div>
+      ${S2.map(x => { const v = x.v[k], w = v == null ? 0 : Math.abs(v) / mx * 50;
+        return `<div class="mklrr${x.over ? " ov" : ""}${MKLS.ropen === x.key ? " sel" : ""}${v == null ? " na" : ""}" data-mklr="${esc(x.key)}" title="${esc(`${x.name}: ${v == null ? `under ${MKL_RET.min} stocks with a ${h.label.toLowerCase()} number` : `median ${h.label.toLowerCase()} return ${pc(v, 2)} of ${x.n[k]} stocks`}${x.over ? " · an overlay line: its stocks also count in their own themes" : ""} · click to see what is inside`)}"><span class="mklrn">${x.over ? "◆ " : ""}${esc(x.name)}</span><span class="mklrb">${v == null ? "" : `<i class="${v >= 0 ? "pos" : "neg"}" style="width:${w.toFixed(2)}%"></i>`}</span><span class="mklrv ${v == null ? "dim" : v >= 0 ? "pos" : "neg"}">${v == null ? "—" : pc(v, 2)}</span></div>`; }).join("")}</div>`; };
+  const ox = MKLS.ropen ? L.find(x => x.key === MKLS.ropen) : null; if (MKLS.ropen && !ox) MKLS.ropen = null;
+  return `<div class="mklrl"><span class="lbl">Line up on</span><select id="mklLock" title="Every panel lists its lines in the chosen panel's order, so a theme sits on the same row across the four timeframes"><option value="">Off — each panel in its own order</option>${ks.map((k, i) => `<option value="${i}" ${lock === i ? "selected" : ""}>Panel ${i + 1} · ${esc(av.find(x => x.k === k).label)}</option>`).join("")}</select></div>
+    <div class="mklret">${ks.map(panel).join("")}</div>${ox ? mklInside({name: ox.name, rows: ox.rows, ...mklTally(ox.rows)}, "theme", ox.over) : ""}
+    <div class="small dim mklfoot">${nT} themes${L.some(x => x.over) ? ` + ${L.filter(x => x.over).length} overlay line${L.filter(x => x.over).length > 1 ? "s" : ""} (◆ AI complex, ◆ Data-centre REITs — their stocks also count in their own themes)` : ""}. Each number is the median return of that line's stocks in your file over the panel's timeframe, every stock counting equally — not an ETF's return, so it will differ from a theme tracker built on ETFs. Bars are scaled to the biggest move in their own panel. Under ${MKL_RET.min} stocks = no bar. Always the whole file. A read of this file, not the market call — MAP makes that.</div>`;
+}
+/* ---------- Board read (Today page): sentences by fixed rules ---------- */
+const MKL_READ = {gap: 10, top: 3, min: MKL.min, hz: ["p1m", "today"]};
+// PURE given the rows: [{k, t}] — t is plain text
+function mklReadLines(rows, hzAll){
+  const T = mklTally(rows), out = []; if (!T.n) return out; const p = v => Math.round(v) + "%";
+  out.push({k: "share", t: `${p(T.pL)} of the ${T.n} stocks in the file are leading, ${p(T.pM)} mediocre and ${p(T.pG)} lagging. ${T.pL - T.pG >= MKL_READ.gap ? "More stocks are in uptrends than downtrends." : T.pG - T.pL >= MKL_READ.gap ? "More stocks are in downtrends than uptrends." : "Uptrends and downtrends are about even."}`});
+  const X = mklSplit(rows, mklKey("theme"), MKL_READ.min), nT = X.shown, L = X.sec.Leading, G = X.sec.Lagging;
+  if (nT) out.push({k: "themes", t: `Of the ${nT} themes with ${MKL_READ.min}+ stocks, ${L.length} ${L.length === 1 ? "is" : "are"} Leading, ${X.sec.Mediocre.length} Mediocre and ${G.length} Lagging.`
+    + (L.length ? ` Strongest: ${L.slice(0, MKL_READ.top).map(x => `${x.name} (${p(x.pL)} leading)`).join(", ")}.` : " No theme is Leading.")
+    + (G.length ? ` Weakest: ${G.slice(0, MKL_READ.top).map(x => `${x.name} (${p(x.pG)} lagging)`).join(", ")}.` : " No theme is Lagging.")});
+  const hz = MKL_READ.hz.map(k => (hzAll || []).find(h => h.k === k)).filter(Boolean);
+  if (hz.length) { const R = mklRetLines(rows, mklKey("theme"), hz, MKL_RET.min).filter(x => !x.over), parts = [];
+    for (const h of hz) { const S2 = mklRetSort(R, h.k).filter(x => x.v[h.k] != null); if (!S2.length) continue; const up = S2.filter(x => x.v[h.k] > 0).length, b = S2[0], w = S2[S2.length - 1];
+      parts.push(`${h.k === "today" ? "Today" : "Over " + h.label.toLowerCase()}, ${up} of ${S2.length} themes are up (best ${b.name} ${pc(b.v[h.k], 1)}, worst ${w.name} ${pc(w.v[h.k], 1)}).`); }
+    if (parts.length) out.push({k: "returns", t: parts.join(" ") + " Median return of each theme's stocks."}); }
+  const ai = rows.filter(mklIsAI); if (ai.length) { const A = mklTally(ai); if (A.n) out.push({k: "ai", t: `AI complex (${A.n} stocks): ${A.label} — ${p(A.pL)} leading, ${p(A.pG)} lagging${A.m1 == null ? "" : `, median 1-month ${pc(A.m1, 1)}`}.`}); }
+  return out;
+}
+function mklReadCard(){
+  const env = $("homeEnv"); if (!env || !S.snap) return; let box = $("mklRead"); const Ls = mklReadLines(S.stocks || [], S.hzAvail || []);
+  if (!Ls.length) { if (box) box.remove(); return; }
+  if (!box) { env.insertAdjacentHTML("afterend", `<div class="card g1" id="mklRead"></div>`); box = $("mklRead"); }
+  box.innerHTML = `<div class="hd"><h2>Board read</h2><span class="sub">where the strength is, in plain words · written by fixed rules from this file's numbers — no AI, no news</span><span class="spacer"></span><button class="btn sm" data-goto="lead">Open Leadership →</button></div>
+    <div class="bd"><ul class="mklrd">${Ls.map(l => `<li data-mklread="${l.k}">${esc(l.t)}</li>`).join("")}</ul><div class="small dim">Leading = 9 EMA above 21 EMA above 50 SMA; lagging = the reverse. A description of this file, not the market call and not a size: MAP makes the call.</div></div>`;
+}
+hookOn("tab", "boardRead", t => { if (t === "home") mklReadCard(); });
+hookOn("all", "boardRead", ph => { if (ph === "after" && S.ui.tab === "home") mklReadCard(); });
+function mklDraw(){
+  const tab = $("tab-lead"); if (!tab || !S.snap) return;
+  $("mklPage").innerHTML = mklHTML();
+  if (typeof afterTab === "function") afterTab("lead");
+}
+/* ---------- page ---------- */
+{
+  const tabs = $("tabs"), th = tabs.querySelector('button[data-tab="themes"]'), sub = "Share of stocks leading, mediocre, lagging · by theme";
+  th.insertAdjacentHTML("afterend", `<button data-tab="lead" data-sub="${sub}" title="${sub}">Leadership</button>`);
+  $("tab-themes").insertAdjacentHTML("afterend", `<section class="tab" id="tab-lead"><p class="lede">How much of each theme is in an uptrend. Every stock is Leading, Mediocre or Lagging on its own 9 / 21 / 50 lines; a theme takes the label of its largest share. One screen to see where the strength is and where it is not. Click a tile to see what is inside it.</p><div id="mklPage"></div></section>`);
+  $("tab-lead").addEventListener("click", e => {
+    const by = e.target.closest("#mklBy button[data-k]"); if (by) { try { store.set("adrb.mklBy", by.dataset.k); } catch (err) {} MKLS.open = null; mklDraw(); return; }
+    const vw = e.target.closest("#mklView button[data-v]"); if (vw) { try { store.set("adrb.mklView", vw.dataset.v); } catch (err) {} mklDraw(); return; }
+    if (e.target.closest("[data-mklclose]")) { MKLS.open = null; MKLS.ropen = null; mklDraw(); return; }
+    const is = e.target.closest("[data-mklis]"); if (is) { const k = is.dataset.mklis; MKLS.isort = !k ? null : MKLS.isort && MKLS.isort.k === k ? {k, d: -MKLS.isort.d} : {k, d: k === "name" ? 1 : -1}; mklDraw(); return; }
+    const rr = e.target.closest("[data-mklr]"); if (rr) { MKLS.ropen = MKLS.ropen === rr.dataset.mklr ? null : rr.dataset.mklr; mklDraw(); const at2 = $("mklInside"); if (at2 && at2.scrollIntoView) at2.scrollIntoView({block: "nearest", behavior: "smooth"}); return; }
+    const t = e.target.closest("[data-mkl]"); if (!t) return;
+    MKLS.open = MKLS.open === t.dataset.mkl ? null : t.dataset.mkl; mklDraw();
+    const at = $("mklInside"); if (at && at.scrollIntoView) at.scrollIntoView({block: "nearest", behavior: "smooth"});
+  });
+  $("tab-lead").addEventListener("change", e => { const hz = e.target.closest("[data-mklhz]"); if (hz) { const a = mklHz(); a[+hz.dataset.mklhz] = hz.value; try { store.set("adrb.mklHz", a); } catch (err) {} mklDraw(); return; }
+    const od = e.target.closest("[data-mklord]"); if (od) { const c = mklSortCfg(); c.s[+od.dataset.mklord] = od.value; try { store.set("adrb.mklSort", c); } catch (err) {} mklDraw(); return; }
+    if (e.target.id === "mklLock") { const c = mklSortCfg(); c.lock = e.target.value === "" ? null : +e.target.value; try { store.set("adrb.mklSort", c); } catch (err) {} mklDraw(); return; }
+    if (e.target.id !== "mklMin") return; try { store.set("adrb.mklMin", +e.target.value); } catch (err) {} mklDraw(); });
+  document.head.insertAdjacentHTML("beforeend", `<style>#tabs button[data-tab="lead"]{--ic:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 6h12M3 12h18M3 18h8'/></svg>")}
+#tab-lead{--mkl-l:var(--good);--mkl-m:var(--med);--mkl-g:var(--crit)}
+#tab-lead .l{color:var(--mkl-l)}#tab-lead .m{color:var(--mkl-m)}#tab-lead .g{color:var(--mkl-g)}
+.mkltop{display:grid;grid-template-columns:minmax(220px,1fr) minmax(320px,1.4fr);gap:14px 28px;align-items:center}
+.mklttl{font-size:26px;line-height:1.15;margin:0 0 2px;font-weight:700}
+.mklnum{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:8px}.mklnum b{display:block;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums}.mklnum span{font-size:12.5px;color:var(--ink-2)}
+.mklbar{display:flex;height:6px;border-radius:4px;overflow:hidden;background:var(--chip);width:100%}.mklbar i{display:block;height:100%}
+#tab-lead .mklbar i.l{background:var(--mkl-l)}#tab-lead .mklbar i.m{background:var(--mkl-m)}#tab-lead .mklbar i.g{background:var(--mkl-g)}
+.mkltot .mklbar{height:8px}
+.mklctl{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.mklctl .lbl{font-size:12px;color:var(--ink-3)}
+.mklsec{margin-bottom:18px}.mklh{font-size:15px;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid var(--line-strong);font-weight:650}.mklh span{font-weight:500;font-size:12.5px;color:var(--ink-3)}
+.mklh.l{border-color:var(--mkl-l)}.mklh.m{border-color:var(--mkl-m)}.mklh.g{border-color:var(--mkl-g)}
+.mklgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 22px}
+.mklt{padding:9px 8px 10px;border-bottom:1px solid var(--line);border-radius:6px;cursor:pointer}.mklt:hover{background:var(--chip)}.mklt.sel{background:var(--chip);outline:1px solid var(--line-strong)}
+.mkln{font-weight:650;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mklm{display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink-3);margin:2px 0 7px;font-variant-numeric:tabular-nums}
+.mklp{display:grid;grid-template-columns:repeat(3,1fr);font-size:12px;margin-top:6px;font-variant-numeric:tabular-nums}.mklp span::before{content:"● ";font-size:8px;vertical-align:1.5px}
+.mklp .m{text-align:center}.mklp .g{text-align:right}#tab-lead .mklp span{color:var(--ink)}#tab-lead .mklp .l::before{color:var(--mkl-l)}#tab-lead .mklp .m::before{color:var(--mkl-m)}#tab-lead .mklp .g::before{color:var(--mkl-g)}
+.mklai{display:grid;grid-template-columns:minmax(230px,340px) minmax(0,1fr);gap:8px 22px;align-items:center}
+.mklsm .mklt{opacity:.8}
+.mkli{margin-top:10px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface)}
+.mklih{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;margin-bottom:6px}.mklih a{cursor:pointer;color:var(--accent)}.mklih a[data-mklclose]{margin-left:auto}
+.mklil{margin:4px 0 2px}
+.mklsr{display:grid;grid-template-columns:minmax(150px,1.6fr) 30px minmax(90px,1fr) 150px 58px;gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.mklsr .mklp{margin-top:0}.mklsn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mklsn[data-gopen]{cursor:pointer}.mklsn[data-gopen]:hover{text-decoration:underline}.mkls1{text-align:right;font-variant-numeric:tabular-nums}
+.mklnm{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;margin-top:10px}
+.mklret{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}.mklrp{border:1px solid var(--line);border-radius:8px;padding:8px 10px 6px;min-width:0}
+.mklrh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12.5px}.mklrh select{font-size:12px}
+.mklrr{display:grid;grid-template-columns:minmax(96px,150px) minmax(0,1fr) 62px;gap:8px;align-items:center;padding:1.5px 4px;border-radius:4px;cursor:pointer;font-size:12px}.mklrr:hover,.mklrr.sel{background:var(--chip)}
+.mklrn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mklrr.ov .mklrn{font-style:italic}.mklrr.na{opacity:.6}
+.mklrb{position:relative;height:7px;background:var(--chip);border-radius:3px}.mklrb::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--line-strong)}
+.mklrb i{position:absolute;top:0;bottom:0}.mklrb i.pos{left:50%;background:var(--up);border-radius:0 3px 3px 0}.mklrb i.neg{right:50%;background:var(--down);border-radius:3px 0 0 3px}
+.mklrv{text-align:right;font-variant-numeric:tabular-nums}
+@media (max-width:820px){.mklret{grid-template-columns:1fr}.mklrr{grid-template-columns:minmax(0,120px) minmax(0,1fr) 58px}}
+.mklrl{display:flex;gap:8px;align-items:center;margin-bottom:10px}.mklrl .lbl{font-size:12px;color:var(--ink-3)}.mklrh > span{display:flex;gap:6px;align-items:center}
+.mklsh{font-weight:600;color:var(--ink-3)}.mklsh [data-mklis]{cursor:pointer;white-space:nowrap}.mklsh [data-mklis]:hover,.mklsh [data-mklis].on{color:var(--ink)}.mklsh a{color:var(--accent)}#tab-lead .mklsh .mklp span{color:inherit}#tab-lead .mklsh .mklp span.on{color:var(--ink)}.mklsh .mklp span::before{content:none}.mklsh > :last-child{text-align:right}
+.mklrd{margin:0 0 8px;padding-left:18px;line-height:1.55}.mklrd li{margin-bottom:3px}
+.mklfoot{margin-top:6px;padding-top:10px;border-top:1px solid var(--line);line-height:1.5}
+@media (max-width:820px){.mkltop,.mklai,.mklnm{grid-template-columns:1fr}.mklttl{font-size:21px}.mklsr{grid-template-columns:minmax(0,1fr) 22px 150px;gap:4px 8px}.mklsr .mklp{font-size:11px}.mklsh > :nth-child(3),.mklsh > :last-child{display:none}.mklsr .mklbar{grid-column:1 / -1;grid-row:2}.mklsr .mkls1{display:none}.mklgrid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:4px 12px}}</style>`);
+}
+pageOn("lead", mklDraw);
+</script>
+<script>
+"use strict";
+/* =====================================================================
+   SPEED PASS 4 (12 Dec 2026) — speed / structure only. No number, list, label, column or screen changes.
+   Eugene, 12 Dec 2026: "go through every single line of code. look at optimization and speed. look at potential
+   duplication. improve the boards efficiency ... Do not lose any content that is being presented to me".
+   The whole file was read and profiled (1,400 stocks, 320 sessions). What changed, each marked "12 Dec 2026" where it sits:
+     - HC4 (next to series): volState and rsSignals' look-back read completed stored sessions only → kept per symbol until
+       the stored history, the benchmark, the blue-pullback limit or the today's-bar state changes; the "sinceDate" pass
+       reuses the series the history pass just built.
+     - stageOf / stageCodes: one wsStage run per stock serves both (it ran twice on the same bars).
+     - dssBarsRO: fpCalcOf and adrf50 only read their bars → no per-caller copy of nine arrays.
+     - s61Of's key: the saved-settings parts are re-read when a saved value changes (store._g) or the MAP day moves,
+       not on every call; the key's text is the same.
+     - Saved data re-read once per row / entry → once per saved change: frCampLast (failed-rally key), liqCampSyms
+       (TradingView lists), mpsCurRO (the D-level flag of every table row), mppCurRO ("MAP picked" tags).
+     - Index trend: the page (and its chart) is no longer drawn twice in a row after the first visit.
+     - Small repeats: wlPin one look-up (was three), the connector's text built only when sent, the Rules Version worked
+       out once per feed export (was once per row), the validation tracker reads its logs only when needed.
+   Never changes: any trading rule or threshold, the feed / Decision-log CSV headers and cells, storage keys, URL keys,
+   the self-check's lines, any tab, card, control, column or setting. Storage: none. Hooks: none (no new overrides).
+   Test: tools/board-speed4-test.js (old board vs new; memory off vs on after every kind of change).
+   ===================================================================== */
 </script>
 <script>
 "use strict";
@@ -25015,7 +25402,7 @@ ${P} #tabs .nvh span{color:var(--accent)}`;
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-12", n: 2, what: "Dark theme: Zen Obsidian colours — sage highlight, gold headings, warm charcoal; signal colours unchanged (display only)"};
+const BOARD_VER = {date: "2026-12-12", n: 9, what: "Speed: per-refresh maths about 40% quicker, same numbers and screens (speed only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
