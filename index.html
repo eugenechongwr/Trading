@@ -24896,11 +24896,25 @@ const GBK_MAP = "SEMI-AI:G,SEMI-ANALOG:CG,SEMI-RF:GC,SEMI-FAB:GC,SEMI-EQUIP:GC,M
 const GBK_BY = (() => { const c = new Map(GBK_MAP.split(",").map(p => { const i = p.lastIndexOf(":"); return [p.slice(0, i), p.slice(i + 1)]; })), m = new Map();
   for (const g of typeof DSG_GROUPS !== "undefined" ? DSG_GROUPS : []) { const v = c.get(g[0]); if (v && GBK[v[0]]) m.set(g[1], {k: v[0], k2: v[1] && GBK[v[1]] ? v[1] : "", code: g[0]}); } return m; })();
 const gbkOf = name => typeof dsgActive === "function" && !dsgActive() ? null : GBK_BY.get(name) || null;   // an Industry name can equal one of ours — only tag our own groups
-const gbkTip = k => `${GBK[k.k][0]}${k.k2 ? ` (also ${GBK[k.k2][0].toLowerCase()})` : ""}: ${GBK[k.k][2]}. Tends to lead when ${GBK[k.k][3]}. Claude's sorting of the groups — a label only, no list or rank uses it`;
+// 13 Dec 2026 (display only; Eugene: "breadth inside group, some groups dont have tags. the alignment is wrong when the group
+// doesnt have tags, try to tag them"): a group that isn't one of the board's own (a stock with no board group keeps its
+// TradingView industry as its group) gets a type from words in that industry name — GBK_WORDS, first match wins, Claude's
+// judgement like GBK_MAP. Used for the word on the Themes page only (gbkTagOf): the "Leadership by type" card and the
+// "Grp N" chip still read the board's own groups (gbkOf), so no number there moves. A name no rule fits stays untagged.
+const GBK_WORDS = [
+  ["M", /oil|coal|metals|mining|steel|aluminum|precious|agricultural commodities|forest products|oilfield|refining|pipelines|chemicals: agricultural/i],
+  ["R", /real estate|reit|homebuilding|savings banks|mortgage/i],
+  ["D", /utilities|gas distributors|food|beverages|tobacco|household|personal care|pharmaceuticals|managed health|hospital|nursing|medical distributors|services to the health|insurance|drugstore|discount stores|telecommunications$|wireless tele|major tele|specialty tele|environmental services|aerospace & defense/i],
+  ["G", /software|internet|semiconductor|biotechnology|information technology|computer|electronic production|telecommunications equipment|medical specialties|data processing/i],
+  ["C", /bank|financ|investment|broker|hotels|resorts|cruise|restaurants|casinos|gaming|airlines|trucking|railroads|marine|air freight|machinery|industrial|construction|engineering|building|auto|motor|apparel|footwear|retail|stores|advertising|media|broadcasting|cable|movies|entertainment|recreational|electrical products|electronic components|electronic equipment|electronics|containers|packaging|chemicals|textiles|home furnishings|tools|wholesale|distributors|commercial services|personnel|consumer services|publishing|consumer sundries|office equipment|printing|conglomerates/i]
+];
+const gbkGuess = name => { const hit = GBK_WORDS.find(([, re]) => re.test(String(name || ""))); return hit ? {k: hit[0], k2: "", code: "", guess: true} : null; };
+const gbkTagOf = name => { const k = gbkOf(name); if (k) return k; return typeof dsgActive === "function" && !dsgActive() ? null : gbkGuess(name); };
+const gbkTip = k => k.guess ? `${GBK[k.k][0]}: ${GBK[k.k][2]}. Tends to lead when ${GBK[k.k][3]}. Not one of the board's own groups — sorted from its TradingView industry name, a label only` : `${GBK[k.k][0]}${k.k2 ? ` (also ${GBK[k.k2][0].toLowerCase()})` : ""}: ${GBK[k.k][2]}. Tends to lead when ${GBK[k.k][3]}. Claude's sorting of the groups — a label only, no list or rank uses it`;
 function gbkThemes(){
   const tab = $("tab-themes"); if (!tab) return; let n = 0;
   tab.querySelectorAll("[data-gopen]").forEach(el => { if (!(el instanceof HTMLElement)) return; const at = el.tagName === "TR" ? el.querySelector("td.sym") : el.classList.contains("br") ? el.querySelector(".nm") || el : el; if (!at) return;   // 12 Dec 2026 (fix): a Breadth row is a grid — the word goes inside its name cell, or it becomes a column of its own and pushes the bars off
-    const k = gbkOf(el.dataset.gopen); if (!k) return; n++; if (at.dataset.gbk) return;
+    const k = gbkTagOf(el.dataset.gopen); if (!k) return; n++; if (at.dataset.gbk) return;
     at.dataset.gbk = GBK[k.k][0]; at.dataset.gbkc = k.k; at.title = (at.title ? at.title + " · " : "") + gbkTip(k); });
   let lg = $("gbkLegend"); if (!lg) { const at = tab.querySelector("p.lede"); if (!at) return;
     at.insertAdjacentHTML("afterend", `<div class="small" id="gbkLegend">Group type: ${Object.keys(GBK).map(c => `<span class="gbkl" data-gbkc="${c}" title="${esc(`${GBK[c][0]}: ${GBK[c][2]}. Tends to lead when ${GBK[c][3]}.`)}">${GBK[c][0]}</span>`).join(" ")} <span class="dim">— what drives the group's earnings (hover a word). Growth and cyclical groups leading = risk is on; defensive groups leading = money hiding. Claude's sorting, a label only.</span></div>`); lg = $("gbkLegend"); }
@@ -24972,7 +24986,7 @@ document.head.insertAdjacentHTML("beforeend", `<style>
 [data-gbkc="M"]::before,#gbkLegend .gbkl[data-gbkc="M"]{background:#8a5a2b}
 #gbkLegend .gbkl::before{content:none}
 .twg[data-gbk]::after{content:" · " attr(data-gbk)}
-#thBreadth .nm[data-gbkc]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#thBreadth .br:has(.nm[data-gbkc]){grid-template-columns:minmax(190px,290px) 1fr 92px 34px !important}
+#thBreadth .nm[data-gbkc]{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#thBreadth:has(.nm[data-gbkc]) .br{grid-template-columns:minmax(190px,290px) 1fr 92px 34px !important}#thBreadth .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gbtg{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:18px;align-items:start}.gbtplot{width:100%;height:auto;display:block}
 .gbtr{display:grid;grid-template-columns:86px 62px minmax(110px,1fr) minmax(110px,1fr) minmax(0,2.2fr);gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}
 .gbtr .gbkl{display:inline-block;font-size:10px;line-height:1.4;font-weight:600;padding:0 5px;border-radius:3px;color:#fff;white-space:nowrap;justify-self:start;cursor:help}
@@ -25411,19 +25425,30 @@ pageOn("lead", mklDraw);
      of the page that loads it.
    - Ticker panel: when 3+ playbook tabs are showing they fold into one "Check" tab with a playbook picker.
    - Settings: a strip that shows one group of sections at a time (All · Data & keys · Rules & sizing · Display · Sync).
-   - Sidebar "Files" block folds once a file is loaded. Keys 1–7 open the workspaces.
-   - Wide screens (2100px+): the page keeps its own space beside an open ticker panel.
+   - Keys 1–7 open the workspaces.
    Switch: Settings → Layout, the "New layout" / "Old layout" button at the foot of the sidebar. Default: the NEW
    layout (Eugene, 13 Dec: "make the new layout the default once it's published"), except in a test-driven browser,
    where the old layout stays the default (w7Default). Never on the phone edition (html.mob) — its own navigation.
+   13 Dec 2026, later (v2026-12-13.3) — Eugene: "now fix the four things that fell short of the mock-up. I also need
+   more contrast, a darker background on the highlighted tab … not enough contrast vs the white font":
+   - Ticker panel docked: on screens 1640px+ the panel takes the right side and the page keeps 520px+ beside it (its
+     status chips step aside while the panel is open), so the list stays in view and clickable. Narrower screens: the
+     panel slides over the page as before. "Wide panel" / "Dock beside the list" in the panel head switches (adrb.w7dock).
+   - One home per card: the three cards drawn twice by the same function (ETF setups, Earnings gap pullback, MAP source
+     universe — W7_DUP) fold to a one-line pointer on the Watchlist page; "Open it there" / "Show it here too".
+   - Files: once a file is loaded the sidebar's file buttons (the same elements) sit in a "Load and save files" card on
+     Data & files › Files, and go back to the sidebar in the old layout or with no file loaded.
+   - Playbook picker in the ticker panel: now covered by the test (playbook cut off → 3+ playbook tabs).
+   - The selected view in the top bar: dark tint of the accent with white text (was the accent itself).
    Never changes: any number, rank, state, list, table, column, flag / tag chip, feed or Decision-log CSV, MAP import,
    snapshot, the old layout, or what any page draws. Filters still only choose what is visible.
-   STORAGE NEW: adrb.layout7 ("on" | "off"), adrb.w7view ({workspace id: view id}) — both display memory only.
+   STORAGE NEW: adrb.layout7 ("on" | "off"), adrb.w7view ({workspace id: view id}), adrb.w7dock (true | false) — all
+   display memory only.
    Hooks: "tabBefore", "tab", "all", "panel", "drawerShown", "settings". No override.
    Test: tools/board-w7-test.js.
    ===================================================================== */
-const W7 = {key: "adrb.layout7", vkey: "adrb.w7view", on: false, cur: null, mem: {}, lastTab: {}, moved: [], open: new Set(), setGrp: "all", keys0: null};
-try { STORE_UI.add(W7.key); STORE_UI.add(W7.vkey); } catch (e) {}
+const W7 = {key: "adrb.layout7", vkey: "adrb.w7view", dkey: "adrb.w7dock", on: false, cur: null, mem: {}, lastTab: {}, moved: [], open: new Set(), dupOpen: new Set(), setGrp: "all", keys0: null, filesPh: null, filesBlk: null};
+try { STORE_UI.add(W7.key); STORE_UI.add(W7.vkey); STORE_UI.add(W7.dkey); } catch (e) {}
 const W7_WS = [
   {id: "brief", n: "Brief", sub: "What kind of day, what to do", views: [{id: "today", n: "Today", tab: "home"}]},
   {id: "market", n: "Market", sub: "Tape · stages · index trend", views: [
@@ -25455,8 +25480,38 @@ const W7_WS = [
     {id: "track", n: "Trackers", tab: "journal", cards: /tracker/i}]},
   {id: "data", n: "Data & files", sub: "Feeds · self-check · files", views: [
     {id: "check", n: "Data check", tab: "data", rest: true},
-    {id: "feeds", n: "Feeds", tab: "data", cards: /^(Deep Space feed|ETF feed)/}]}
+    {id: "feeds", n: "Feeds", tab: "data", cards: /^(Deep Space feed|ETF feed)/},
+    {id: "files", n: "Files", tab: "data", cards: /^(Load and save files|Files in this snapshot)/}]}
 ];
+// cards one function draws on two pages: one home, a one-line pointer on the other page
+const W7_DUP = [{tab: "watch", re: /^ETF setups/, home: ["trade", "setups"]}, {tab: "watch", re: /^Earnings gap pullback/, home: ["trade", "setups"]}, {tab: "watch", re: /^MAP source universe/, home: ["data", "check"]}];
+function w7Dups(t){
+  const tab = $("tab-" + t); if (!tab) return;
+  const D = W7.on ? W7_DUP.filter(d => d.tab === t) : [];
+  if (!D.length) { if (tab.querySelector(".w7dup, .w7stub")) { tab.querySelectorAll(".w7dup").forEach(c => c.classList.remove("w7dup")); tab.querySelectorAll(".w7stub").forEach(x => x.remove()); } return; }
+  for (const [c, l] of w7Cards(tab)) { const d = D.find(x => x.re.test(l)); let st = c.querySelector(":scope > .w7stub");
+    if (!d) { if (st) st.remove(); c.classList.remove("w7dup"); continue; }
+    const k = t + "|" + l, here = W7.dupOpen.has(k), w = w7Ws(d.home[0]), v = w.views.find(o => o.id === d.home[1]);
+    c.classList.toggle("w7dup", !here);
+    const h = `This card lives on <b>${esc(w.n)} › ${esc(v.n)}</b>. <button class="btn sm" data-w7home="${d.home.join(":")}">Open it there</button> <button class="btn sm ghost" data-w7here="${esc(k)}">${here ? "Fold it here" : "Show it here too"}</button>`;
+    if (!st) { st = document.createElement("div"); st.className = "w7stub"; c.appendChild(st); }
+    if (st.innerHTML !== h) st.innerHTML = h; }
+}
+// Files: with a file loaded, the sidebar's file buttons sit in a card on Data & files; otherwise in the sidebar
+function w7Files(){
+  const sf = $("sbFiles"); if (!sf) return;
+  if (!W7.filesBlk) { W7.filesBlk = sf.closest(".sb-blk"); if (W7.filesBlk) W7.filesBlk.classList.add("w7filesblk"); }
+  const want = W7.on && !!S.snap, tab = $("tab-data"); let card = $("w7FilesCard");
+  if (want && tab) {
+    if (!card) { const at = tab.querySelector(":scope > .lede"), h = `<div class="card g1" id="w7FilesCard"><div class="hd"><h2>Load and save files</h2><span class="sub">a new snapshot, the ETF and breadth files, extra columns, a file to compare with, save or open a snapshot</span></div><div class="bd"></div></div>`;
+      if (at) at.insertAdjacentHTML("afterend", h); else tab.insertAdjacentHTML("afterbegin", h); card = $("w7FilesCard"); }
+    const bd = card.querySelector(".bd"); if (sf.parentElement !== bd) { W7.filesPh = document.createComment("w7files"); sf.before(W7.filesPh); bd.appendChild(sf); }
+  } else {
+    if (W7.filesPh) { W7.filesPh.replaceWith(sf); W7.filesPh = null; }
+    if (card) card.remove();
+  }
+}
+const w7DockOn = () => { try { return store.get(W7.dkey, true) !== false; } catch (e) { return true; } };
 const w7Mob = () => document.documentElement.classList.contains("mob");
 // 13 Dec 2026 (later, Eugene: "make the new layout the default once it's published"): with nothing saved the new layout
 // is on. The one exception is a browser driven by a test tool (navigator.webdriver): the board's older tests click the
@@ -25506,7 +25561,7 @@ const W7_VIEWIDS = ["sessChip", "benchChip", "zoneChip", "zlChip", "pbChip"];
 function w7Adopt(){ const row = $("w7vrow"); if (!row) return; for (const id of W7_VIEWIDS) { const el = $(id); if (el && el.parentElement !== row && el.parentElement && el.parentElement.matches("header.top")) w7Move(el, row); } }   // a chip a later draw adds to the top bar joins the View box too
 function w7Paint(){
   if (!W7.on) return;
-  w7Adopt();
+  w7Adopt(); w7Files();
   const nav = $("w7nav"), cur = W7.cur;
   if (nav) { const h = W7_WS.map((w, i) => `<button data-w7ws="${w.id}" class="${cur && cur.ws === w ? "on" : ""}" title="${esc(w.sub)}"><kbd>${i + 1}</kbd><span class="w7n"><b>${esc(w.n)}</b><i>${esc(w.sub)}</i></span><span class="w7b">${w7Badges(w)}</span></button>`).join("");
     if (nav._h !== h) { nav.innerHTML = h; nav._h = h; } }
@@ -25552,7 +25607,11 @@ const W7_PB = ["plan", "fp", "fls", "r1", "ob"];
 function w7Panel(){
   const dr = $("drawer"), tabs = dr && dr.querySelector(".tp-tabs"); if (!tabs) return;
   const old = tabs.querySelector(".w7chk");
-  if (!W7.on) { if (old) old.remove(); tabs.classList.remove("w7fold"); return; }
+  const head = dr.querySelector(".tp-head"); let dk = head && head.querySelector("[data-w7dock]");
+  if (!W7.on) { if (old) old.remove(); if (dk) dk.remove(); tabs.classList.remove("w7fold"); return; }
+  if (head) { const on = w7DockOn(), tx = on ? "Wide panel" : "Dock beside the list";
+    if (!dk) { dk = document.createElement("button"); dk.className = "btn sm w7dockb"; dk.dataset.w7dock = ""; head.appendChild(dk); }
+    if (dk.textContent !== tx) { dk.textContent = tx; dk.title = on ? "Let the panel use the full width, over the page" : "Keep the page and its list in view beside the panel"; } }
   tabs.classList.remove("w7fold");
   const pb = W7_PB.map(k => tabs.querySelector(`button[data-tpt="${k}"]`)).filter(b => b && getComputedStyle(b).display !== "none");
   if (pb.length < 3) { if (old) old.remove(); return; }
@@ -25598,7 +25657,7 @@ function w7Apply(on){
   if (w7Mob()) on = false;
   const de = document.documentElement;
   if (on === W7.on) return;
-  W7.on = on; de.classList.toggle("w7", on); de.classList.remove("w7vopen");
+  W7.on = on; de.classList.toggle("w7", on); de.classList.remove("w7vopen"); de.classList.toggle("w7dock", on && w7DockOn());
   const tog = $("w7Tog"); if (tog) { tog.textContent = on ? "Old layout" : "New layout"; tog.title = on ? "Back to the sidebar of pages (the old layout). Nothing is lost either way." : "Try the seven-workspace layout: the same pages and cards, grouped in the order of the day. Switch back any time."; }
   const keys = document.querySelector("#side .sb-keys");
   if (on) {
@@ -25611,7 +25670,9 @@ function w7Apply(on){
     for (const [el, ph] of W7.moved.reverse()) { ph.replaceWith(el); } W7.moved = [];
     if (keys && W7.keys0 != null) keys.innerHTML = W7.keys0;
     document.querySelectorAll(".w7off, .w7solo, .w7none, .w7thin").forEach(x => x.classList.remove("w7off", "w7solo", "w7none", "w7thin"));
-    document.querySelectorAll(".w7wait").forEach(x => x.remove());
+    document.querySelectorAll(".w7wait, .w7stub").forEach(x => x.remove());
+    document.querySelectorAll(".w7dup").forEach(x => x.classList.remove("w7dup"));
+    w7Files();
     W7.cur = null;
   }
   if (S.snap) renderAll(); else w7Paint();
@@ -25626,8 +25687,8 @@ if (!w7Mob() && typeof WS !== "undefined" && WS) {
   const w7Sync = t => { if (!W7.cur || W7.cur.view.tab !== t) { const c = w7ViewFor(t); if (c) { W7.cur = c; W7.mem[c.ws.id] = c.view.id; } }
     if (W7.cur) W7.lastTab[W7.cur.view.tab] = [W7.cur.ws.id, W7.cur.view.id]; };
   hookOn("tabBefore", "w7", t => { if (!W7.on) return; w7Sync(t); w7Filter(t); });   // before the page draws, so the view's cards are measured while they are on screen
-  hookOn("tab", "w7", t => { if (!W7.on) return; w7Sync(t); w7Filter(t); w7Thin(t); w7Subs(t); w7Paint(); });   // w7Sync again: pages drawn with pageOn skip "tabBefore"
-  hookOn("all", "w7", ph => { if (ph === "after" && W7.on) w7Paint(); });
+  hookOn("tab", "w7", t => { if (!W7.on) return; w7Sync(t); w7Paint(); w7Filter(t); w7Dups(t); w7Thin(t); w7Subs(t); });   // w7Sync again: pages drawn with pageOn skip "tabBefore"
+  hookOn("all", "w7", ph => { if (ph === "after" && W7.on) { w7Paint(); w7Dups(S.ui.tab); } });   // again here: cards other "all" hooks redraw lose their pointer line
   hookOn("panel", "w7", () => w7Panel());
   hookOn("drawerShown", "w7", () => w7Panel());
   hookOn("settings", "w7", () => {
@@ -25654,8 +25715,13 @@ if (!w7Mob() && typeof WS !== "undefined" && WS) {
   $("drawer").addEventListener("change", e => { const s = e.target.closest("[data-w7pb]"); if (!s) return; W7.pbPick = s.value; const b = $("drawer").querySelector(`.tp-tabs button[data-tpt="${s.value}"]`); if (b) b.click(); setTimeout(w7Panel, 0); });
   // the MAP chip follows the call as soon as it changes
   document.addEventListener("change", () => { if (W7.on) setTimeout(w7Chips, 0); });
-  // sidebar Files block folds once a file is loaded
-  document.addEventListener("click", e => { if (W7.on && e.target.closest("#side .sb-blk > .lbl")) document.body.classList.toggle("w7files"); });
+  // duplicate-card pointer: open the card's home, or show it here too
+  document.addEventListener("click", e => { if (!W7.on) return;
+    const hm = e.target.closest("[data-w7home]"); if (hm) { const [w, v] = hm.dataset.w7home.split(":"); w7Go(w, v); return; }
+    const hr = e.target.closest("[data-w7here]"); if (hr) { const k = hr.dataset.w7here; if (!W7.dupOpen.delete(k)) W7.dupOpen.add(k); w7Dups(S.ui.tab); } });
+  // ticker panel: dock beside the list / wide
+  $("drawer").addEventListener("click", e => { if (!W7.on || !e.target.closest("[data-w7dock]")) return;
+    const on = !w7DockOn(); try { store.set(W7.dkey, on); } catch (x) {} document.documentElement.classList.toggle("w7dock", on); w7Panel(); setTimeout(() => dispatchEvent(new Event("resize")), 220); });
   // keys 1–7 = workspaces (before the old 1–9 page keys see them)
   document.addEventListener("keydown", e => {
     if (!W7.on || e.metaKey || e.ctrlKey || e.altKey || /input|textarea|select/i.test(document.activeElement.tagName)) return;
@@ -25681,7 +25747,7 @@ html.w7 header.top > .spacer,html.w7 header.top > span[style*="flex-basis"]{disp
 html.w7 header.top .pg{order:1} html.w7 header.top .pg #pgS{display:none}
 html.w7 #w7views{display:inline-flex;order:2;gap:2px;flex-wrap:wrap;margin-left:6px}
 html.w7 #w7views button{border:0;background:none;color:var(--ink-2);font:inherit;font-size:13px;font-weight:550;padding:5px 11px;border-radius:999px;cursor:pointer;white-space:nowrap}
-html.w7 #w7views button:hover{background:var(--surface-2)} html.w7 #w7views button.on{background:var(--accent);color:#fff}
+html.w7 #w7views button:hover{background:var(--surface-2)} html.w7 #w7views button.on{background:color-mix(in srgb,var(--accent) 42%,#000);color:#fff;font-weight:650}
 html.w7 #w7sp{display:block;order:3;flex:1 1 8px}
 html.w7 header.top .tksearch{order:4}
 html.w7 #w7viewBtn{display:inline-block;order:5;white-space:nowrap} html.w7 #w7viewBtn.filt{border-color:var(--accent);color:var(--accent)}
@@ -25702,11 +25768,20 @@ html.w7 .card > .hd.w7open > .sub:not(:has(button,select,input,a,label))::before
 html.w7 .card.w7thin > .bd{display:none} html.w7 .card.w7thin > .hd{padding-bottom:10px;opacity:.75}
 html.w7 .card.w7thin > .hd h2::after{content:" · waiting for the price history";font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink-3)}
 .w7wait{padding:8px 12px;margin:0 0 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--warn-soft);font-size:12.5px}
-html.w7 body.has-snap:not(.w7files) #sbFiles{display:none} html.w7 #side .sb-blk > .lbl{cursor:pointer} html.w7 body.has-snap #side .sb-blk > .lbl::after{content:" ▸"} html.w7 body.has-snap.w7files #side .sb-blk > .lbl::after{content:" ▾"}
+html.w7 body.has-snap .w7filesblk{display:none}
+#w7FilesCard .sb-files{display:flex;flex-wrap:wrap;gap:8px;align-items:center} #w7FilesCard .sb-files .btn{width:auto;flex:none}
+html.w7 .card.w7dup > .bd,html.w7 .card.w7dup > .tscroll,html.w7 .card.w7dup > table{display:none} html.w7 .card.w7dup > .hd{opacity:.8}
+.w7stub{padding:6px 12px 10px;font-size:12.5px;color:var(--ink-2)} .card:not(.w7dup) > .w7stub{border-top:1px dashed var(--line)}
+#drawer .tp-head .w7dockb{margin-left:8px;white-space:nowrap}
 html.w7 .tp-tabs.w7fold button[data-tpt="plan"],html.w7 .tp-tabs.w7fold button[data-tpt="fp"],html.w7 .tp-tabs.w7fold button[data-tpt="fls"],html.w7 .tp-tabs.w7fold button[data-tpt="r1"],html.w7 .tp-tabs.w7fold button[data-tpt="ob"]{display:none}
 .tp-tabs .w7chk{display:inline-flex;align-items:center;gap:6px;margin-right:6px} .tp-tabs .w7chk select{font-size:12px;padding:2px 4px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink)}
 #settings .w7set{margin:8px 0 4px;flex-wrap:wrap} html.w7 #settings .w7off{display:none !important}
-@media (min-width:2100px){ html.w7 body:has(#drawer.open.tp) .wrap{margin-right:min(1320px,96vw)} }
+@media (min-width:1640px){
+html.w7.w7dock #drawer.tp{width:min(1320px,calc(100vw - var(--sbw) - 520px));box-shadow:none}
+html.w7.w7dock body:has(#drawer.open.tp) .wrap{margin-right:min(1320px,calc(100vw - var(--sbw) - 520px))}
+html.w7.w7dock body:has(#drawer.open.tp) header.top > .chip,html.w7.w7dock body:has(#drawer.open.tp) header.top > .livebox,html.w7.w7dock body:has(#drawer.open.tp) header.top > #feedBothBtn,html.w7.w7dock body:has(#drawer.open.tp) #w7brk,html.w7.w7dock body:has(#drawer.open.tp) .valbar{display:none}
+}
+@media (max-width:1639px){ #drawer .tp-head .w7dockb{display:none} }
 </style>`);
 </script>
 <script>
@@ -25722,7 +25797,7 @@ html.w7 .tp-tabs.w7fold button[data-tpt="plan"],html.w7 .tp-tabs.w7fold button[d
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-13", n: 2, what: "Seven-workspace layout is now the default: the same pages and cards grouped in the order of the day (Old layout button at the foot of the sidebar; display only)"};
+const BOARD_VER = {date: "2026-12-13", n: 3, what: "New layout: ticker panel docks beside the list, one home per repeated card, file buttons on Data & files, darker selected tab (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
