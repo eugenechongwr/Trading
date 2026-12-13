@@ -25392,6 +25392,326 @@ pageOn("lead", mklDraw);
 <script>
 "use strict";
 /* =====================================================================
+   SEVEN WORKSPACES LAYOUT (13 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene, 13 Dec 2026: "how would you reformat/redesign my deep space board … all content in the board is important and
+   cannot be removed. it can only be moved around … Keep the colour theme" → "full seven-workspace restructure, start now
+   … Ensure speed optimisation. I dont want the wait for 10:00 bar warning, size cut reminder is fine. i still want all the
+   tags against the tickers" → "long explanations move behind an info hover or a drop down arrow to open it."
+   What it is: a second way of laying out the SAME pages and cards — nothing is drawn differently and nothing is removed.
+   - The 15 pages are grouped into 7 workspaces in the order of the day (Brief · Market · Groups · Stocks · Trade ·
+     Review · Data & files). The sidebar lists the workspaces; the top bar lists the workspace's views. A view is one
+     of the existing pages, or a set of that page's cards (the other cards of the page are hidden, not removed — W7_WS).
+     A card no view names falls into its page's "rest" view, so a card added later is never lost.
+   - Top bar: page name + views + ticker search + one "View" button. The session / rank-today / benchmark / buy-zone /
+     playbook controls and the filter bar (#gbar) sit inside the View box (the same elements, moved and moved back).
+     Status line: a "MAP says …" chip (Mixed / Defensive add "size cut applies" — a reminder, Eugene's ruling above),
+     then the existing chips.
+   - Card sub-headings (the long explanation after a card's title) fold to one line with an arrow: click to open,
+     hover for the full text. Cards still waiting for the price history fold to their heading, with one line at the top
+     of the page that loads it.
+   - Ticker panel: when 3+ playbook tabs are showing they fold into one "Check" tab with a playbook picker.
+   - Settings: a strip that shows one group of sections at a time (All · Data & keys · Rules & sizing · Display · Sync).
+   - Sidebar "Files" block folds once a file is loaded. Keys 1–7 open the workspaces.
+   - Wide screens (2100px+): the page keeps its own space beside an open ticker panel.
+   Switch: Settings → Layout, the "New layout" / "Old layout" button at the foot of the sidebar. Default: the NEW
+   layout (Eugene, 13 Dec: "make the new layout the default once it's published"), except in a test-driven browser,
+   where the old layout stays the default (w7Default). Never on the phone edition (html.mob) — its own navigation.
+   Never changes: any number, rank, state, list, table, column, flag / tag chip, feed or Decision-log CSV, MAP import,
+   snapshot, the old layout, or what any page draws. Filters still only choose what is visible.
+   STORAGE NEW: adrb.layout7 ("on" | "off"), adrb.w7view ({workspace id: view id}) — both display memory only.
+   Hooks: "tabBefore", "tab", "all", "panel", "drawerShown", "settings". No override.
+   Test: tools/board-w7-test.js.
+   ===================================================================== */
+const W7 = {key: "adrb.layout7", vkey: "adrb.w7view", on: false, cur: null, mem: {}, lastTab: {}, moved: [], open: new Set(), setGrp: "all", keys0: null};
+try { STORE_UI.add(W7.key); STORE_UI.add(W7.vkey); } catch (e) {}
+const W7_WS = [
+  {id: "brief", n: "Brief", sub: "What kind of day, what to do", views: [{id: "today", n: "Today", tab: "home"}]},
+  {id: "market", n: "Market", sub: "Tape · stages · index trend", views: [
+    {id: "tape", n: "Tape & breadth", tab: "market", rest: true},
+    {id: "stages", n: "Stages", tab: "market", cards: /^(Sector stages|Stage analysis by sector|Weinstein stages)/},
+    {id: "itrend", n: "Index trend", tab: "itrend"}]},
+  {id: "groups", n: "Groups", sub: "Themes · leadership · rotation · ETFs", views: [
+    {id: "themes", n: "Themes", tab: "themes", rest: true},
+    {id: "gtoday", n: "Today by group", tab: "today", cards: /^(Sector strength today|Groups moving together today)/},
+    {id: "lead", n: "Leadership", tab: "lead"},
+    {id: "rot", n: "Rotation map", tab: "themes", cards: /^Rotation map/},
+    {id: "tmap", n: "Themes map", tab: "map", cards: /^Themes map/},
+    {id: "etfs", n: "ETFs", tab: "etfs"}]},
+  {id: "stocks", n: "Stocks", sub: "In play · universe · screens · weakness", views: [
+    {id: "inplay", n: "In play", tab: "today", rest: true},
+    {id: "ranked", n: "Ranked list", tab: "today", cards: /^Ranked universe/},
+    {id: "univ", n: "Universe", tab: "univ"},
+    {id: "screens", n: "Screens", tab: "screens"},
+    {id: "lmap", n: "Leaders map", tab: "map", rest: true},
+    {id: "weak", n: "Weakness", tab: "shorts"}]},
+  {id: "trade", n: "Trade", sub: "Setups · MAP lists · TradingView", views: [
+    {id: "setups", n: "Setups", tab: "plan", rest: true},
+    {id: "lists", n: "MAP lists & held", tab: "watch", rest: true},
+    {id: "tv", n: "TradingView lists", tab: "watch", cards: /^TradingView lists/},
+    {id: "valid", n: "Validation", tab: "plan", cards: /^(Validation|Trigger shadow log)/}]},
+  {id: "review", n: "Review", sub: "Board log · scorecards · trackers", views: [
+    {id: "log", n: "Log", tab: "journal", rest: true},
+    {id: "score", n: "Scorecards", tab: "journal", cards: /^(Does MAP surface winners|Is the board surfacing|What goes with better results)/},
+    {id: "track", n: "Trackers", tab: "journal", cards: /tracker/i}]},
+  {id: "data", n: "Data & files", sub: "Feeds · self-check · files", views: [
+    {id: "check", n: "Data check", tab: "data", rest: true},
+    {id: "feeds", n: "Feeds", tab: "data", cards: /^(Deep Space feed|ETF feed)/}]}
+];
+const w7Mob = () => document.documentElement.classList.contains("mob");
+// 13 Dec 2026 (later, Eugene: "make the new layout the default once it's published"): with nothing saved the new layout
+// is on. The one exception is a browser driven by a test tool (navigator.webdriver): the board's older tests click the
+// sidebar page buttons, so there the old layout stays the default until those tests are moved over. A saved choice wins.
+const w7Default = auto => auto ? "off" : "on";
+const w7Wanted = () => { if (w7Mob()) return false; try { return store.get(W7.key, w7Default(!!navigator.webdriver)) === "on"; } catch (e) { return false; } };
+const w7Ws = id => W7_WS.find(w => w.id === id);
+// the labelled cards of a page — the same walk as the jump list (buildSecs), without its "is it shown" test
+function w7Cards(tab){
+  const out = [];
+  const walk = el => { for (const c of el.children) {
+    if (c.classList.contains("hidden") || c.matches("p, .controls, #gbar")) continue;
+    if (c.matches(".card, .kpis, #spotlight")) { const l = secLabel(c); if (l) out.push([c, l]); }
+    else if (c.matches("div, section")) walk(c);
+  } };
+  walk(tab); return out;
+}
+const w7ViewShows = (v, label) => v.cards ? v.cards.test(label) : v.rest ? !W7_WS.some(w => w.views.some(o => o !== v && o.tab === v.tab && o.cards && o.cards.test(label))) : true;
+// hide the cards the view doesn't show; a two-up row left with one card gives it the full width
+function w7Filter(t){
+  const tab = $("tab-" + t); if (!tab) return;
+  const v = W7.on && W7.cur && W7.cur.view.tab === t ? W7.cur.view : null, par = new Set();
+  for (const [c, l] of w7Cards(tab)) { c.classList.toggle("w7off", !!v && !w7ViewShows(v, l)); par.add(c.parentElement); }
+  for (const p of par) { if (p === tab) continue; let n = 0; for (const c of p.children) if (!c.classList.contains("w7off") && !c.classList.contains("hidden")) n++; p.classList.toggle("w7solo", !!v && n === 1); p.classList.toggle("w7none", !!v && n === 0); }
+}
+// which view a page belongs to when something else opened it (a link, a saved page, a shortcut)
+function w7ViewFor(t){
+  const last = W7.lastTab[t]; if (last) { const w = w7Ws(last[0]), v = w && w.views.find(o => o.id === last[1]); if (v) return {ws: w, view: v}; }
+  for (const pick of [v => !v.cards, v => true]) for (const w of W7_WS) { const v = w.views.find(o => o.tab === t && pick(o)); if (v) return {ws: w, view: v}; }
+  return null;
+}
+function w7Go(wsId, viewId){
+  const ws = w7Ws(wsId); if (!ws) return;
+  const view = ws.views.find(v => v.id === (viewId || W7.mem[ws.id])) || ws.views[0];
+  W7.cur = {ws, view}; W7.mem[ws.id] = view.id; W7.lastTab[view.tab] = [ws.id, view.id];
+  try { store.set(W7.vkey, W7.mem); } catch (e) {}
+  if (!S.snap) { w7Paint(); return; }
+  if (S.ui.tab !== view.tab) goTab(view.tab); else renderTab(view.tab);
+  scrollTo({top: 0});
+}
+function w7Badges(ws){
+  const seen = new Set(); let h = "";
+  for (const v of ws.views) { if (seen.has(v.tab)) continue; seen.add(v.tab); const b = document.querySelector(`#tabs button[data-tab="${v.tab}"]`); if (b) b.querySelectorAll(".cnt, .nb").forEach(x => { h += x.outerHTML; }); }
+  return h;
+}
+const W7_VIEWIDS = ["sessChip", "benchChip", "zoneChip", "zlChip", "pbChip"];
+function w7Adopt(){ const row = $("w7vrow"); if (!row) return; for (const id of W7_VIEWIDS) { const el = $(id); if (el && el.parentElement !== row && el.parentElement && el.parentElement.matches("header.top")) w7Move(el, row); } }   // a chip a later draw adds to the top bar joins the View box too
+function w7Paint(){
+  if (!W7.on) return;
+  w7Adopt();
+  const nav = $("w7nav"), cur = W7.cur;
+  if (nav) { const h = W7_WS.map((w, i) => `<button data-w7ws="${w.id}" class="${cur && cur.ws === w ? "on" : ""}" title="${esc(w.sub)}"><kbd>${i + 1}</kbd><span class="w7n"><b>${esc(w.n)}</b><i>${esc(w.sub)}</i></span><span class="w7b">${w7Badges(w)}</span></button>`).join("");
+    if (nav._h !== h) { nav.innerHTML = h; nav._h = h; } }
+  const vs = $("w7views");
+  if (vs) { const h = cur && cur.ws.views.length > 1 ? cur.ws.views.map(v => `<button data-w7v="${v.id}" class="${v === cur.view ? "on" : ""}">${esc(v.n)}</button>`).join("") : "";
+    if (vs._h !== h) { vs.innerHTML = h; vs._h = h; } }
+  if (cur && S.snap && $("pgT")) { $("pgT").textContent = cur.ws.n; $("pgS").textContent = cur.ws.sub; }
+  w7Chips();
+}
+// status line: MAP's call (with the size-cut reminder on Mixed / Defensive days) + the View button's summary
+function w7Chips(){
+  if (!W7.on) return;
+  const m = $("w7map");
+  if (m) { let v = ""; try { v = (mapRegime().v || ""); } catch (e) {}
+    const cut = v === "Mixed" || v === "Defensive";
+    const h = v ? `MAP says <b>${esc(v)}</b>${cut ? " · size cut applies" : ""}` : "MAP call not set";
+    if (m._h !== h) { m.innerHTML = h; m._h = h; m.className = "chip w7map " + (v === "Supportive" ? "g" : v === "Mixed" ? "a" : v === "Defensive" ? "r" : "");
+      m.title = cut ? `MAP's call is ${v}. On a Mixed or Defensive day the size cut is not optional. MAP makes the call — the board only shows it.` : "MAP makes the market call — set it on Brief (or import today's MAP). The board only shows it."; } }
+  const b = $("w7viewBtn"), gc = document.querySelector("#gbar .gcount");
+  if (b) { const nums = gc ? (gc.textContent.match(/[\d,]+/g) || []) : [], filt = nums.length >= 2 && nums[0] !== nums[1];
+    const h = `View${nums.length >= 2 ? ` · <b>${nums[0]}</b> of ${nums[1]}` : ""} ▾`;
+    if (b._h !== h) { b.innerHTML = h; b._h = h; } b.classList.toggle("filt", filt); }
+}
+// fold the cards that only say "needs the price history" to their heading; one line at the top of the page loads it
+function w7Thin(t){
+  const tab = $("tab-" + t); if (!tab) return;
+  let n = 0;
+  if (W7.on) for (const c of tab.querySelectorAll(".card")) { const bd = c.querySelector(":scope > .bd"); const thin = !!bd && !S.has.hist && /^(Needs the stored price history|Entry Check is built from the stored daily bars|The feed is built from the stored daily bars)/.test(bd.textContent.trim()) && !!c.querySelector(":scope > .hd h2");
+    c.classList.toggle("w7thin", thin); if (thin && !c.classList.contains("w7off")) n++; }
+  else tab.querySelectorAll(".w7thin").forEach(c => c.classList.remove("w7thin"));
+  let bar = tab.querySelector(":scope > .w7wait");
+  if (!n) { if (bar) bar.remove(); return; }
+  if (!bar) { tab.insertAdjacentHTML("afterbegin", `<div class="w7wait"></div>`); bar = tab.querySelector(":scope > .w7wait"); }
+  const h = `<b>Price history not loaded</b> — ${n} card${n === 1 ? "" : "s"} on this page ${n === 1 ? "is" : "are"} waiting for it. <button class="btn sm primary" data-hist="full">Load price history</button>`;
+  if (bar._h !== h) { bar.innerHTML = h; bar._h = h; }
+}
+function w7Subs(t){   // re-open the explanations Eugene opened, after a redraw
+  if (!W7.on || !W7.open.size) return; const tab = $("tab-" + t); if (!tab) return;
+  for (const hd of tab.querySelectorAll(".card > .hd")) { const h2 = hd.querySelector("h2"); if (h2 && W7.open.has(t + "|" + h2.textContent.trim())) hd.classList.add("w7open"); }
+}
+// ticker panel: 3+ playbook tabs fold into one "Check" tab with a picker
+const W7_PB = ["plan", "fp", "fls", "r1", "ob"];
+function w7Panel(){
+  const dr = $("drawer"), tabs = dr && dr.querySelector(".tp-tabs"); if (!tabs) return;
+  const old = tabs.querySelector(".w7chk");
+  if (!W7.on) { if (old) old.remove(); tabs.classList.remove("w7fold"); return; }
+  tabs.classList.remove("w7fold");
+  const pb = W7_PB.map(k => tabs.querySelector(`button[data-tpt="${k}"]`)).filter(b => b && getComputedStyle(b).display !== "none");
+  if (pb.length < 3) { if (old) old.remove(); return; }
+  const on = pb.find(b => b.classList.contains("on")), sel = on || pb.find(b => b.dataset.tpt === W7.pbPick) || pb[0];
+  if (on) W7.pbPick = on.dataset.tpt;
+  const h = `<button class="w7chkb ${on ? "on" : ""}" data-w7chk="${sel.dataset.tpt}">Check</button><select data-w7pb title="Which playbook's check to show">${pb.map(b => `<option value="${b.dataset.tpt}"${b === sel ? " selected" : ""}>${esc(b.textContent.trim())}</option>`).join("")}</select>`;
+  let box = old; if (!box) { box = document.createElement("span"); box.className = "w7chk"; tabs.prepend(box); }
+  if (box._h !== h) { box.innerHTML = h; box._h = h; }
+  tabs.classList.add("w7fold");
+}
+// Settings: one group of sections at a time
+const W7_SET = [["all", "All"], ["data", "Data & keys", /News|Live data|Price history|Saved files/i], ["rules", "Rules & sizing", /Entry rules|Stocks in play|Tape read|Relative strength|Groups|Setups & filters|Sizing|Entry Check|ADR floor/i], ["disp", "Display", /TradingView|Chart|Layout|Setups layout/i], ["sync", "Sync & system", /Sync|connector|version/i]];
+function w7SetGroup(){
+  const s = $("settings"); if (!s) return;
+  let strip = s.querySelector(":scope > .w7set");
+  if (!W7.on) { if (strip) strip.remove(); s.querySelectorAll(".w7off").forEach(x => x.classList.remove("w7off")); return; }
+  if (!strip) { const at = s.querySelector(":scope > h4") || s.querySelector(":scope > div > h4"); if (!at) return; const first = at.parentElement === s ? at : at.parentElement;
+    first.insertAdjacentHTML("beforebegin", `<div class="seg w7set"></div>`); strip = s.querySelector(":scope > .w7set"); }
+  strip.innerHTML = W7_SET.map(([k, n]) => `<button data-w7set="${k}" class="${W7.setGrp === k ? "on" : ""}">${n}</button>`).join("");
+  let g = null, started = false; const reset = $("sReset"), keep = reset ? reset.parentElement : null;
+  for (const el of s.children) {
+    if (el === strip) { started = true; continue; }
+    if (!started) continue;
+    const h4 = el.matches("h4") ? el : el.querySelector(":scope > h4");
+    if (h4) { const t = h4.textContent; g = (W7_SET.slice(1).find(([, , re]) => re.test(t)) || ["disp"])[0]; }
+    el.classList.toggle("w7off", el !== keep && W7.setGrp !== "all" && g !== null && g !== W7.setGrp);
+  }
+}
+// the layout itself: build once, switch on / off without a reload (moved elements go back where they were)
+function w7Build(){
+  if ($("w7nav") || !$("sbNav")) return;
+  $("sbNav").insertAdjacentHTML("afterbegin", `<nav id="w7nav" aria-label="Workspaces"></nav>`);
+  const hdr = document.querySelector("header.top"), pg = hdr.querySelector(".pg");
+  pg.insertAdjacentHTML("afterend", `<span id="w7views" class="w7views"></span><span id="w7sp"></span>`);
+  hdr.insertAdjacentHTML("beforeend", `<button class="btn sm" id="w7viewBtn" title="Session, rank today on, benchmark, buy zone and the filters — what every page is showing">View ▾</button><span id="w7brk"></span><span id="w7map" class="chip w7map" data-goto="home"></span><div id="w7viewBox"><div class="w7vrow" id="w7vrow"></div></div>`);
+  $("w7nav").addEventListener("click", e => { const b = e.target.closest("[data-w7ws]"); if (b) w7Go(b.dataset.w7ws); });
+  $("w7views").addEventListener("click", e => { const b = e.target.closest("[data-w7v]"); if (b && W7.cur) w7Go(W7.cur.ws.id, b.dataset.w7v); });
+  $("w7viewBtn").addEventListener("click", e => { e.stopPropagation(); document.documentElement.classList.toggle("w7vopen"); });
+  document.addEventListener("click", e => { if (!document.documentElement.classList.contains("w7vopen")) return; if (e.target.closest("#w7viewBox, #w7viewBtn") || !document.contains(e.target)) return; document.documentElement.classList.remove("w7vopen"); });
+}
+function w7Move(el, dest){ if (!el || !dest) return; const ph = document.createComment("w7"); el.before(ph); dest.appendChild(el); W7.moved.push([el, ph]); }
+function w7Apply(on){
+  if (w7Mob()) on = false;
+  const de = document.documentElement;
+  if (on === W7.on) return;
+  W7.on = on; de.classList.toggle("w7", on); de.classList.remove("w7vopen");
+  const tog = $("w7Tog"); if (tog) { tog.textContent = on ? "Old layout" : "New layout"; tog.title = on ? "Back to the sidebar of pages (the old layout). Nothing is lost either way." : "Try the seven-workspace layout: the same pages and cards, grouped in the order of the day. Switch back any time."; }
+  const keys = document.querySelector("#side .sb-keys");
+  if (on) {
+    w7Build();
+    w7Adopt();
+    w7Move($("gbar"), $("w7viewBox"));
+    if (keys) { W7.keys0 = keys.innerHTML; keys.innerHTML = W7.keys0.replace(/<kbd>1<\/kbd>–<kbd>9<\/kbd> pages/, "<kbd>1</kbd>–<kbd>7</kbd> workspaces"); }
+    W7.cur = w7ViewFor(S.ui.tab) || {ws: W7_WS[0], view: W7_WS[0].views[0]};
+  } else {
+    for (const [el, ph] of W7.moved.reverse()) { ph.replaceWith(el); } W7.moved = [];
+    if (keys && W7.keys0 != null) keys.innerHTML = W7.keys0;
+    document.querySelectorAll(".w7off, .w7solo, .w7none, .w7thin").forEach(x => x.classList.remove("w7off", "w7solo", "w7none", "w7thin"));
+    document.querySelectorAll(".w7wait").forEach(x => x.remove());
+    W7.cur = null;
+  }
+  if (S.snap) renderAll(); else w7Paint();
+  w7Panel();
+  if ($("settings").classList.contains("open")) renderSettings();
+}
+function w7Set(on){ try { store.set(W7.key, on ? "on" : "off"); } catch (e) {} w7Apply(on); }
+if (!w7Mob() && typeof WS !== "undefined" && WS) {
+  try { W7.mem = store.get(W7.vkey, {}) || {}; } catch (e) { W7.mem = {}; }
+  const st = $("sbTools"); if (st) { st.insertAdjacentHTML("beforeend", `<button class="btn sm" id="w7Tog">New layout</button>`); $("w7Tog").onclick = () => w7Set(!W7.on); $("w7Tog").title = "Try the seven-workspace layout: the same pages and cards, grouped in the order of the day. Switch back any time."; }
+  // the page on screen decides the workspace when something else opened it (a link, a saved page)
+  const w7Sync = t => { if (!W7.cur || W7.cur.view.tab !== t) { const c = w7ViewFor(t); if (c) { W7.cur = c; W7.mem[c.ws.id] = c.view.id; } }
+    if (W7.cur) W7.lastTab[W7.cur.view.tab] = [W7.cur.ws.id, W7.cur.view.id]; };
+  hookOn("tabBefore", "w7", t => { if (!W7.on) return; w7Sync(t); w7Filter(t); });   // before the page draws, so the view's cards are measured while they are on screen
+  hookOn("tab", "w7", t => { if (!W7.on) return; w7Sync(t); w7Filter(t); w7Thin(t); w7Subs(t); w7Paint(); });   // w7Sync again: pages drawn with pageOn skip "tabBefore"
+  hookOn("all", "w7", ph => { if (ph === "after" && W7.on) w7Paint(); });
+  hookOn("panel", "w7", () => w7Panel());
+  hookOn("drawerShown", "w7", () => w7Panel());
+  hookOn("settings", "w7", () => {
+    const reset = $("sReset");
+    if (reset && !$("w7SetRow")) { const box = document.createElement("div");
+      box.innerHTML = `<h4>Layout</h4><div class="row" id="w7SetRow"><div>Board layout<div class="d">Seven workspaces groups the same pages and cards in the order of the day, with the views across the top. Sidebar pages is the layout the board had before. Nothing is removed either way. On trial.</div></div><div><span class="seg"><button data-w7lay="on" class="${W7.on ? "on" : ""}">Seven workspaces (new)</button><button data-w7lay="off" class="${W7.on ? "" : "on"}">Sidebar pages (old)</button></span></div></div>`;
+      reset.parentElement.before(box); }
+    w7SetGroup();
+  });
+  $("settings").addEventListener("click", e => {
+    const l = e.target.closest("[data-w7lay]"); if (l) { w7Set(l.dataset.w7lay === "on"); return; }
+    const g = e.target.closest("[data-w7set]"); if (g) { W7.setGrp = g.dataset.w7set; w7SetGroup(); }
+  });
+  // card explanations: click the line to open / close it; hover shows the whole text
+  document.addEventListener("click", e => { if (!W7.on) return;
+    const sub = e.target.closest(".card > .hd > .sub"); if (!sub || e.target.closest("button, a, input, select, label")) return;
+    const hd = sub.parentElement, h2 = hd.querySelector("h2"), tab = hd.closest(".tab"), k = (tab ? tab.id.slice(4) : "") + "|" + (h2 ? h2.textContent.trim() : "");
+    if (hd.classList.toggle("w7open")) W7.open.add(k); else W7.open.delete(k); e.stopPropagation(); }, true);
+  document.addEventListener("mouseover", e => { if (!W7.on) return; const sub = e.target.closest && e.target.closest(".card > .hd > .sub"); if (sub && !sub.title) sub.title = sub.textContent.trim(); }, {passive: true});
+  // ticker panel "Check" tab + playbook picker
+  $("drawer").addEventListener("click", e => { if (!W7.on) return;
+    const c = e.target.closest("[data-w7chk]"); if (c) { const b = $("drawer").querySelector(`.tp-tabs button[data-tpt="${c.dataset.w7chk}"]`); if (b) b.click(); }
+    if (e.target.closest(".tp-tabs")) setTimeout(w7Panel, 0); });
+  $("drawer").addEventListener("change", e => { const s = e.target.closest("[data-w7pb]"); if (!s) return; W7.pbPick = s.value; const b = $("drawer").querySelector(`.tp-tabs button[data-tpt="${s.value}"]`); if (b) b.click(); setTimeout(w7Panel, 0); });
+  // the MAP chip follows the call as soon as it changes
+  document.addEventListener("change", () => { if (W7.on) setTimeout(w7Chips, 0); });
+  // sidebar Files block folds once a file is loaded
+  document.addEventListener("click", e => { if (W7.on && e.target.closest("#side .sb-blk > .lbl")) document.body.classList.toggle("w7files"); });
+  // keys 1–7 = workspaces (before the old 1–9 page keys see them)
+  document.addEventListener("keydown", e => {
+    if (!W7.on || e.metaKey || e.ctrlKey || e.altKey || /input|textarea|select/i.test(document.activeElement.tagName)) return;
+    if (e.key === "Escape" && document.documentElement.classList.contains("w7vopen")) { document.documentElement.classList.remove("w7vopen"); return; }
+    if (!/^[1-9]$/.test(e.key) || $("drawer").classList.contains("open") || $("settings").classList.contains("open")) return;
+    e.stopImmediatePropagation(); const w = W7_WS[+e.key - 1]; if (w && S.snap) w7Go(w.id);
+  }, true);
+  if (w7Wanted()) w7Apply(true);
+}
+document.head.insertAdjacentHTML("beforeend", `<style>
+html.w7 #tabs{display:none}
+#w7nav{display:none} html.w7 #w7nav{display:flex;flex-direction:column;gap:2px;padding:6px 8px}
+#w7nav button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;column-gap:8px;text-align:left;padding:7px 8px;border:0;border-radius:8px;background:none;color:var(--ink-2);cursor:pointer;font:inherit;line-height:1.25}
+#w7nav button:hover{background:var(--surface-2)} #w7nav button.on{background:var(--up-soft);color:var(--ink)}
+#w7nav kbd{font:10.5px var(--mono);color:var(--ink-3);border:0;background:none;padding:0}
+#w7nav .w7n{display:flex;flex-direction:column;min-width:0} #w7nav .w7n b{font-weight:600;color:var(--ink);font-size:13px}
+#w7nav .w7n i{font-style:normal;font-size:10.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#w7nav .w7b{display:flex;gap:4px;align-items:center} #w7nav .w7b .cnt,#w7nav .w7b .nb{position:static;margin:0}
+html.w7.sbmin #w7nav .w7n,html.w7.sbmin #w7nav .w7b{display:none} html.w7.sbmin #w7nav button{grid-template-columns:1fr;justify-items:center} html.w7.sbmin #w7nav kbd{font-size:13px}
+#w7views,#w7sp,#w7viewBtn,#w7brk,#w7map,#w7viewBox{display:none}
+html.w7 header.top{position:sticky;row-gap:5px}
+html.w7 header.top > .spacer,html.w7 header.top > span[style*="flex-basis"]{display:none}
+html.w7 header.top .pg{order:1} html.w7 header.top .pg #pgS{display:none}
+html.w7 #w7views{display:inline-flex;order:2;gap:2px;flex-wrap:wrap;margin-left:6px}
+html.w7 #w7views button{border:0;background:none;color:var(--ink-2);font:inherit;font-size:13px;font-weight:550;padding:5px 11px;border-radius:999px;cursor:pointer;white-space:nowrap}
+html.w7 #w7views button:hover{background:var(--surface-2)} html.w7 #w7views button.on{background:var(--accent);color:#fff}
+html.w7 #w7sp{display:block;order:3;flex:1 1 8px}
+html.w7 header.top .tksearch{order:4}
+html.w7 #w7viewBtn{display:inline-block;order:5;white-space:nowrap} html.w7 #w7viewBtn.filt{border-color:var(--accent);color:var(--accent)}
+html.w7 #w7brk{display:block;order:6;flex-basis:100%;height:0}
+html.w7 header.top > .chip,html.w7 header.top > .livebox,html.w7 header.top > #feedBothBtn{order:8;font-size:11.5px}
+html.w7 #w7map{display:inline-flex;gap:4px;order:7;cursor:pointer;font-weight:550}
+html.w7 #w7map.g{background:var(--good-soft)} html.w7 #w7map.a{background:var(--warn-soft)} html.w7 #w7map.r{background:var(--down-soft)}
+html.w7 header.top > .verchip{order:9;margin-left:auto}
+html.w7.w7vopen #w7viewBox{display:block;position:absolute;right:18px;top:calc(100% + 4px);width:min(1080px,calc(100% - 36px));background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.28);z-index:45;padding:10px 12px}
+#w7viewBox .w7vrow{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}
+#w7viewBox .gbar{position:static;margin:0;border:0;box-shadow:none;background:none}
+html.w7 .w7off{display:none !important} html.w7 .w7none{display:none !important}
+html.w7 .w7solo{grid-template-columns:minmax(0,1fr) !important}
+html.w7 .card > .hd > .sub:not(:has(button,select,input,a,label)){flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+html.w7 .card > .hd > .sub:not(:has(button,select,input,a,label))::before{content:"▸ ";color:var(--ink-3)}
+html.w7 .card > .hd.w7open > .sub:not(:has(button,select,input,a,label)){white-space:normal;overflow:visible;flex:1 1 100%;order:99}
+html.w7 .card > .hd.w7open > .sub:not(:has(button,select,input,a,label))::before{content:"▾ "}
+html.w7 .card.w7thin > .bd{display:none} html.w7 .card.w7thin > .hd{padding-bottom:10px;opacity:.75}
+html.w7 .card.w7thin > .hd h2::after{content:" · waiting for the price history";font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink-3)}
+.w7wait{padding:8px 12px;margin:0 0 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--warn-soft);font-size:12.5px}
+html.w7 body.has-snap:not(.w7files) #sbFiles{display:none} html.w7 #side .sb-blk > .lbl{cursor:pointer} html.w7 body.has-snap #side .sb-blk > .lbl::after{content:" ▸"} html.w7 body.has-snap.w7files #side .sb-blk > .lbl::after{content:" ▾"}
+html.w7 .tp-tabs.w7fold button[data-tpt="plan"],html.w7 .tp-tabs.w7fold button[data-tpt="fp"],html.w7 .tp-tabs.w7fold button[data-tpt="fls"],html.w7 .tp-tabs.w7fold button[data-tpt="r1"],html.w7 .tp-tabs.w7fold button[data-tpt="ob"]{display:none}
+.tp-tabs .w7chk{display:inline-flex;align-items:center;gap:6px;margin-right:6px} .tp-tabs .w7chk select{font-size:12px;padding:2px 4px;border:1px solid var(--line-strong);border-radius:6px;background:var(--surface);color:var(--ink)}
+#settings .w7set{margin:8px 0 4px;flex-wrap:wrap} html.w7 #settings .w7off{display:none !important}
+@media (min-width:2100px){ html.w7 body:has(#drawer.open.tp) .wrap{margin-right:min(1320px,96vw)} }
+</style>`);
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -25402,7 +25722,7 @@ pageOn("lead", mklDraw);
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-12", n: 9, what: "Speed: per-refresh maths about 40% quicker, same numbers and screens (speed only)"};
+const BOARD_VER = {date: "2026-12-13", n: 2, what: "Seven-workspace layout is now the default: the same pages and cards grouped in the order of the day (Old layout button at the foot of the sidebar; display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
