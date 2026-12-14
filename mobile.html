@@ -25853,6 +25853,11 @@ pageOn("lead", mklDraw);
      Data & files › Files, and go back to the sidebar in the old layout or with no file loaded.
    - Playbook picker in the ticker panel: now covered by the test (playbook cut off → 3+ playbook tabs).
    - The selected view in the top bar: dark tint of the accent with white text (was the accent itself).
+   14 Dec 2026 (v2026-12-14.1) — Eugene: "make the docked panel work on narrower screens too":
+   - Screens 1100–1639px: the docked panel is one column (chart, then the tabs — the panel's own narrow layout) and
+     480–640px wide, so the page keeps the larger share. Under 1100px the panel slides over the page as before.
+   - While the panel is docked, the row of the open name is tinted and brought into view (w7RowFollow), so stepping with
+     ← → keeps the list and the panel together.
    Never changes: any number, rank, state, list, table, column, flag / tag chip, feed or Decision-log CSV, MAP import,
    snapshot, the old layout, or what any page draws. Filters still only choose what is visible.
    STORAGE NEW: adrb.layout7 ("on" | "off"), adrb.w7view ({workspace id: view id}), adrb.w7dock (true | false) — all
@@ -25923,6 +25928,16 @@ function w7Files(){
     if (W7.filesPh) { W7.filesPh.replaceWith(sf); W7.filesPh = null; }
     if (card) card.remove();
   }
+}
+// docked panel: tint the open name's row on the page and bring it into view (after the page has taken its docked width)
+function w7RowFollow(sym){
+  document.querySelectorAll("tr.w7cur").forEach(r => r.classList.remove("w7cur"));
+  if (!W7.on || !sym || innerWidth < 1100 || !document.documentElement.classList.contains("w7dock")) return;
+  const tab = document.querySelector("#app .tab.on"); if (!tab) return;
+  let row = null; for (const r of tab.querySelectorAll("tr[data-sym]")) { if (r.dataset.sym === sym && r.offsetParent) { row = r; break; } }
+  if (!row) return; row.classList.add("w7cur");
+  requestAnimationFrame(() => { if (!row.isConnected) return; const b = row.getBoundingClientRect(), top = (typeof stickyH === "function" ? stickyH() : 60) + 30;
+    if (b.top < top || b.bottom > innerHeight - 10) row.scrollIntoView({block: "center"}); });
 }
 const w7DockOn = () => { try { return store.get(W7.dkey, true) !== false; } catch (e) { return true; } };
 const w7Mob = () => document.documentElement.classList.contains("mob");
@@ -26085,6 +26100,7 @@ function w7Apply(on){
     document.querySelectorAll(".w7off, .w7solo, .w7none, .w7thin").forEach(x => x.classList.remove("w7off", "w7solo", "w7none", "w7thin"));
     document.querySelectorAll(".w7wait, .w7stub").forEach(x => x.remove());
     document.querySelectorAll(".w7dup").forEach(x => x.classList.remove("w7dup"));
+    document.querySelectorAll("tr.w7cur").forEach(x => x.classList.remove("w7cur"));
     w7Files();
     W7.cur = null;
   }
@@ -26103,7 +26119,7 @@ if (!w7Mob() && typeof WS !== "undefined" && WS) {
   hookOn("tab", "w7", t => { if (!W7.on) return; w7Sync(t); w7Paint(); w7Filter(t); w7Dups(t); w7Thin(t); w7Subs(t); });   // w7Sync again: pages drawn with pageOn skip "tabBefore"
   hookOn("all", "w7", ph => { if (ph === "after" && W7.on) { w7Paint(); w7Dups(S.ui.tab); } });   // again here: cards other "all" hooks redraw lose their pointer line
   hookOn("panel", "w7", () => w7Panel());
-  hookOn("drawerShown", "w7", () => w7Panel());
+  hookOn("drawerShown", "w7", sym => { w7Panel(); w7RowFollow(sym); });
   hookOn("settings", "w7", () => {
     const reset = $("sReset");
     if (reset && !$("w7SetRow")) { const box = document.createElement("div");
@@ -26192,9 +26208,17 @@ html.w7 .tp-tabs.w7fold button[data-tpt="plan"],html.w7 .tp-tabs.w7fold button[d
 @media (min-width:1640px){
 html.w7.w7dock #drawer.tp{width:min(1320px,calc(100vw - var(--sbw) - 520px));box-shadow:none}
 html.w7.w7dock body:has(#drawer.open.tp) .wrap{margin-right:min(1320px,calc(100vw - var(--sbw) - 520px))}
-html.w7.w7dock body:has(#drawer.open.tp) header.top > .chip,html.w7.w7dock body:has(#drawer.open.tp) header.top > .livebox,html.w7.w7dock body:has(#drawer.open.tp) header.top > #feedBothBtn,html.w7.w7dock body:has(#drawer.open.tp) #w7brk,html.w7.w7dock body:has(#drawer.open.tp) .valbar{display:none}
 }
-@media (max-width:1639px){ #drawer .tp-head .w7dockb{display:none} }
+@media (min-width:1100px) and (max-width:1639px){
+html.w7.w7dock #drawer.tp{width:clamp(480px,42vw,640px);box-shadow:none}
+html.w7.w7dock body:has(#drawer.open.tp) .wrap{margin-right:clamp(480px,42vw,640px)}
+html.w7.w7dock #drawer.tp .tp-body{display:block;overflow:auto} html.w7.w7dock #drawer.tp .tp-left{border-right:0} html.w7.w7dock #drawer.tp .tp-pane{overflow:visible}
+}
+@media (min-width:1100px){
+html.w7.w7dock body:has(#drawer.open.tp) header.top > .chip,html.w7.w7dock body:has(#drawer.open.tp) header.top > .livebox,html.w7.w7dock body:has(#drawer.open.tp) header.top > #feedBothBtn,html.w7.w7dock body:has(#drawer.open.tp) #w7brk,html.w7.w7dock body:has(#drawer.open.tp) .valbar{display:none}
+html.w7.w7dock body:has(#drawer.open.tp) tr.w7cur > td{background:var(--up-soft)}
+}
+@media (max-width:1099px){ #drawer .tp-head .w7dockb{display:none} }
 </style>`);
 </script>
 <script>
@@ -26210,7 +26234,7 @@ html.w7.w7dock body:has(#drawer.open.tp) header.top > .chip,html.w7.w7dock body:
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-13", n: 3, what: "New layout: ticker panel docks beside the list, one home per repeated card, file buttons on Data & files, darker selected tab (display only)"};
+const BOARD_VER = {date: "2026-12-14", n: 1, what: "New layout: the ticker panel docks beside the list on narrower screens too (1100px and up), and the open name's row is tinted and kept in view (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
