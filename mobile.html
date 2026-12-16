@@ -22749,10 +22749,17 @@ function valRulesVer(){
   const v = typeof boardVerTxt === "function" ? boardVerTxt() : "v?", h = valHash(valRulesState());
   return valLock().unlocked && valToday() <= VALF.until ? `${v}·UNLOCKED-${h}` : `${v}·${h}`;
 }
-FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch", "Wind Score", "Wind Rank", "Wind Pts", "Liq Pts", "Stage Pts"],   // 8 Dec 2026: + the five Wind order columns (WIND ORDER — SECOND COLUMN script, woFeedCells) — the same entry, so the tail of the feed travels together
+// 16 Dec 2026 (STRUCTURE READ IN THE FEEDS, display / tracking only): the 56 Market Structure headers. Declared here because
+// the columns ride in this same entry (the tail of the feed travels together, as the Pullback Watch and Wind columns do);
+// the values come from msCells in that script.
+const MS_TFH = tf => ["Trend", "Last High Type", "Last High", "Last High Status", "Last Low Type", "Last Low", "Last Low Status", "Break Up Close", "Break Down Close", "Possible High", "Possible Low",
+  "AVWAP Low", "AVWAP High", "vs AVWAP Low %", "vs AVWAP High %"].map(x => `ST ${tf} ${x}`);
+const MS_H = [...["W", "D", "H1"].flatMap(MS_TFH), "ST Ext 50 ADR", "ST Ext Last Low ADR", "ST Extended", "ST Undercut Low", "ST Undercut Status", "ST H1 EMA9", "ST H1 EMA21", "ST Confluence", "ST Confirm", "ST Warn", "ST Data To"];
+const msFeedCells = o => { let c = null; try { c = typeof msCells === "function" && o && o.sym ? msCells(o.sym) : null; } catch (e) { console.warn("structure feed columns", e); } return c || MS_H.map(() => ""); };
+FEED_EXT.push({h: ["Rules Version", "Ready Rank", "PW State", "PW Tag", "PW Rank", "PW Depth ADR", "PW Switch", "Wind Score", "Wind Rank", "Wind Pts", "Liq Pts", "Stage Pts", ...MS_H],   // 16 Dec 2026: + the 56 Market Structure columns (STRUCTURE READ IN THE FEEDS script, msCells) — the same entry   // 8 Dec 2026: + the five Wind order columns (WIND ORDER — SECOND COLUMN script, woFeedCells) — the same entry, so the tail of the feed travels together
     // 2 Dec 2026: + the five Pullback Watch columns (PULLBACK WATCH script, pwFeedCells) — the same entry, so the tail of the feed travels together
   prep: () => ({rv: (() => { try { return valRulesVer(); } catch (e) { return null; } })(), rk: typeof rdyRankMap === "function" ? rdyRankMap() : null, pw: typeof pwFeedPrep === "function" ? pwFeedPrep() : null, wo: typeof woFeedPrep === "function" ? woFeedPrep() : null}),
-  cells: (o, P) => [P && P.rv != null ? P.rv : valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""]), ...(typeof woFeedCells === "function" ? woFeedCells(o, P && P.wo) : ["", "", "", "", ""])]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
+  cells: (o, P) => [P && P.rv != null ? P.rv : valRulesVer(), o && P && P.rk && P.rk.has(o.sym) ? P.rk.get(o.sym) : "", ...(typeof pwFeedCells === "function" ? pwFeedCells(o, P && P.pw) : ["", "", "", "", ""]), ...(typeof woFeedCells === "function" ? woFeedCells(o, P && P.wo) : ["", "", "", "", ""]), ...msFeedCells(o)]});   // 22 Nov 2026: + "Ready Rank" (READY RANK — FEED COLUMN, at the end) — the Ready to trade order for MAP, appended after Rules Version
 // grey out the list-changing controls while frozen
 const VALF_SEL = '[data-s="wPreset"],[data-w],[data-s="normADR"],[data-s="bench"],[data-s="groupBy"],[data-s="minGroup"],#adrfFloor,#adrfMega,[data-lptol],#thBy button,#thMin';
 function valGrey(root){
@@ -26224,6 +26231,255 @@ html.w7.w7dock body:has(#drawer.open.tp) tr.w7cur > td{background:var(--up-soft)
 <script>
 "use strict";
 /* =====================================================================
+   STRUCTURE READ IN THE FEEDS (16 Dec 2026) — DISPLAY / TRACKING ONLY (information columns for MAP).
+   Eugene, 16 Dec 2026: "The indicator should be the market structure indicator in my repo. Consider adding the
+   functionalities of the indicator so that the export function of the board can produce the csv." → plan agreed in chat:
+   "yes build it, feed only". Handover from the MAP chat: docs/structure-feed-columns-2026-12-16.md.
+   WHAT: the read of the TradingView "Market Structure" indicator (indicators/structure/market-structure/
+   market-structure.pine — the Pine source is the specification; Mode = Swing) worked out by the board and appended to
+   the END of both feeds (FEED_EXT / ES_FEED_EXT), so MAP gets it without a browser:
+     - per timeframe W / D / H1: trend, last swing high and low (type, price, status), the close a break needs, a possible
+       (unconfirmed) swing, the AVWAP anchored at the last swing low and at the last swing high, and the close vs each;
+     - once per row: the Extension row (ADR over the 50 SMA, ADR over the last daily swing low, over the cap or not), the
+       undercut low, the hourly 9 / 21 EMA, levels sitting together, Confirm / Warn, and the last bar used.
+   RULES (same numbers as the Pine inputs' defaults): swings = 21 bars each side daily, 10 weekly, 20 hourly; a break needs
+   a close beyond the level by 0.25 x the 20-bar average range; reclaim window 5 daily / 2 weekly / 5 hourly; possible
+   swing after 2 bars; extension cap 4 with the reset-gap waiver; levels within 0.1 x the 20-bar average range sit together.
+   CLOSED BARS ONLY: finished sessions, finished weeks, finished hourly bars (regular hours; hourly bars start 09:30 as
+   on TradingView, built from Massive 30-minute bars). Today's forming bar is never read.
+   EXACT OR BLANK: a timeframe is filled only when the bars on hand hold at least two confirmed swings on each side, which
+   is what makes the read identical to the full chart history; otherwise its cells are blank (never a guess).
+   DATA: daily = the board's stored bars (every row, no extra call). Weekly and hourly need more than the board stores
+   (about 5 years of daily bars, about 7 months of 30-minute bars), so they are pulled from Massive only for the names
+   that matter (msScope: Ready, On deck, the plan, held, MAP's lists, Pullback Watch "Turning", the earnings-gap names,
+   QQQ / SPY / IWM / SOXX and the ETF feed's funds) when a feed button is pressed and they are missing or behind, then
+   kept in this browser (IndexedDB "dsb-mshist") and topped up. No Massive key = no pull = those cells stay blank.
+   Extras that are NOT in the Pine: Confirm / Warn (the MAP handover's definition, long side: the hourly AVWAP from the
+   last swing high / from the last swing low) and both AVWAPs always given (the indicator hides one by swing type).
+   NEVER CHANGES: any list, rank, state, check, trigger, stop, size, older feed column (byte-identical), MAP import,
+   snapshot or log. The board draws nothing new on screen. MAP stays the call; prices in MAP still come from IBKR / Massive.
+   Storage NEW: IndexedDB "dsb-mshist" (store "bars", keyPath sym). No adrb.* key, no CFG / hash key.
+   Plugs in: the feed's last FEED_EXT entry (one guarded in-place edit there, as the Wind order columns), ES_FEED_EXT, one capture-phase click listener on the feed buttons (fetch first, then the board's
+   own export runs unchanged). No override, no hook. Test: tools/board-structure-feed-test.js (separate recompute).
+   ===================================================================== */
+const MST = {dLen: 21, wLen: 10, hLen: 20, dRcl: 5, wRcl: 2, hRcl: 5, mar: 0.25, marLen: 20, pend: 2, cap: 4, merge: 0.1, minPiv: 2, years: 8, hDays: 210, chunk: 25, hKeep: 2000, idx: ["QQQ", "SPY", "IWM", "SOXX"]};
+const MS_DB = {name: "dsb-mshist", ver: 1, store: "bars"};
+const MS = {recs: new Map(), restoring: null, busy: false, errs: [], tried: new Map(), gen: 0, cache: {key: null, by: new Map()}};
+// MS_H (the 56 "ST …" headers) is declared at the feed's last FEED_EXT entry (RULES VERSION script), where the Deep Space feed columns ride.
+
+/* ---------- the indicator's engine (f_core + possible swings + AVWAP), on closed bars: B = {n, o, h, l, c, v} ---------- */
+const msSma = (a, i, n) => { if (i < n - 1) return NaN; let s = 0; for (let k = i - n + 1; k <= i; k++) s += a[k]; return s / n; };
+function msCore(B, len, rcl){
+  const n = B.n, H = B.h, L = B.l, C = B.c, V = B.v; if (!n) return null;
+  const rng = new Array(n); for (let i = 0; i < n; i++) rng[i] = H[i] - L[i];
+  let pH = NaN, pL = NaN, hIdx = -1, lIdx = -1, hT = 0, lT = 0, hS = 0, lS = 0, hBar = -1, lBar = -1, lExt = NaN, nH = 0, nL = 0, mg = 0;
+  let pendHi = NaN, pendHiIdx = -1, pendLo = NaN, pendLoIdx = -1, rs = 0;
+  // ta.pivothigh / ta.pivotlow: the bar must beat every one of the `len` bars before it, and no later bar may beat it
+  const piv = (i, right, hi) => { const c = i - right; if (c - len < 0) return NaN; const p = hi ? H[c] : L[c];
+    for (let k = c + 1; k <= i; k++) if (hi ? H[k] > p : L[k] < p) return NaN;
+    for (let k = c - len; k < c; k++) if (hi ? H[k] >= p : L[k] <= p) return NaN; return p; };
+  for (let i = 0; i < n; i++) {
+    rs += rng[i]; if (i >= MST.marLen) rs -= rng[i - MST.marLen]; mg = i >= MST.marLen - 1 ? MST.mar * rs / MST.marLen : 0;
+    const ph = piv(i, len, true), pl = piv(i, len, false), c = C[i];
+    if (fin(ph)) { hT = ph >= pH ? 1 : -1; pH = ph; hIdx = i - len; hS = 0; nH++; }
+    if (fin(pl)) { lT = pl >= pL ? 1 : -1; pL = pl; lIdx = i - len; lS = 0; nL++; }
+    if (hS === 0 && c > pH + mg) { hS = 1; hBar = i; }
+    else if (hS === 1 && i > hBar && i - hBar <= rcl && c < pH) hS = 2;
+    else if (hS === 2 && c > pH + mg) { hS = 1; hBar = i; }
+    if (lS === 0 && c < pL - mg) { lS = 1; lBar = i; lExt = L[i]; }
+    else if (lS === 1) { lExt = Math.min(lExt, L[i]); if (i - lBar <= rcl && c > pL) lS = 2; }
+    else if (lS === 2 && c < lExt) lS = 3;
+    if (MST.pend < len) {
+      if (pendLoIdx >= 0 && (pendLoIdx <= lIdx || L[i] < pendLo)) { pendLo = NaN; pendLoIdx = -1; }
+      if (pendHiIdx >= 0 && (pendHiIdx <= hIdx || H[i] > pendHi)) { pendHi = NaN; pendHiIdx = -1; }
+      const qL = piv(i, MST.pend, false), qH = piv(i, MST.pend, true);
+      if (fin(qL) && i - MST.pend > lIdx) { pendLo = qL; pendLoIdx = i - MST.pend; }
+      if (fin(qH) && i - MST.pend > hIdx) { pendHi = qH; pendHiIdx = i - MST.pend; }
+    }
+  }
+  const z = x => x < 0 ? 0 : x; let tr;
+  if ((lS === 1 || lS === 3) && (hS !== 1 || z(lBar) >= z(hBar))) tr = lT === 1 ? -1 : -2;
+  else if (hS === 1) tr = hT === 1 ? 2 : 1;
+  else tr = hT === 1 && lT === 1 ? 2 : hT === -1 && lT === -1 ? -2 : 0;
+  const av = a => { if (a < 0) return NaN; let pv = 0, v = 0; for (let k = a; k < n; k++) { const x = fin(V[k]) ? V[k] : 0; pv += (H[k] + L[k] + C[k]) / 3 * x; v += x; } return v > 0 ? pv / v : NaN; };
+  const ema = N => { if (n < N) return NaN; let e = msSma(C, N - 1, N); const a = 2 / (N + 1); for (let i = N; i < n; i++) e = a * C[i] + (1 - a) * e; return e; };
+  return {tr, hT, lT, hS, lS, pH, pL, hIdx, lIdx, hBar, lBar, lExt, mg, nH, nL, n, close: C[n - 1], rclLeft: lS === 1 ? rcl - (n - 1 - lBar) : 0,
+    pendHi, pendLo, avLo: av(lIdx), avHi: av(hIdx), e9: ema(9), e21: ema(21), s50: msSma(C, n - 1, 50), s200: msSma(C, n - 1, 200), adrBar: msSma(rng, n - 1, 20),
+    exact: nH >= MST.minPiv && nL >= MST.minPiv};
+}
+const msTrTxt = (c, h) => c === 2 ? "Uptrend" : c === 1 ? "Turning up (LH cleared)" : c === -1 ? (h === 1 ? "Uptrend broken (HL lost)" : "Range broken down") : c === -2 ? "Downtrend" : "Mixed / range";
+// the Extension row (f_ext): [ADR over the 50 SMA, reset gap in the last 20 bars, ADR$]
+function msExt(B){
+  const n = B.n, i = n - 1; if (n < 51) return null;
+  const rp = new Array(n); for (let k = 0; k < n; k++) rp[k] = (B.h[k] - B.l[k]) / B.c[k] * 100;
+  const aP = msSma(rp, i, 20), aU = aP > 0 ? aP / 100 * B.c[i] : NaN, s50 = msSma(B.c, i, 50); if (!fin(aU) || !fin(s50)) return null;
+  let rst = false; for (let k = Math.max(30, i - 20); k <= i && !rst; k++) { const a = msSma(rp, k, 20), av = msSma(B.v, k, 30); if (a > 0 && B.h[k - 1] > 0 && (B.o[k] - B.h[k - 1]) / B.h[k - 1] * 100 >= a && B.v[k] >= av * 2) rst = true; }
+  return {ext: (B.c[i] - s50) / aU, rst, adr: aU};
+}
+
+/* ---------- bars: finished sessions / weeks / hours only ---------- */
+const msNowD = () => etParts(Date.now()).d;
+// daily: the long Massive pull when this name has one (board bars added after it), else the board's stored bars
+function msDaily(sym){
+  const b = typeof dssBarsRO === "function" ? dssBarsRO(sym) : null, rec = MS.recs.get(sym), nb = b ? (b.today ? b.n - 1 : b.n) : 0;
+  const out = {d: [], o: [], h: [], l: [], c: [], v: [], n: 0, long: false, split: false};
+  const push = (d, o, h, l, c, v) => { out.d.push(d); out.o.push(fin(o) && o > 0 ? o : c); out.h.push(h); out.l.push(l); out.c.push(c); out.v.push(fin(v) ? v : 0); };
+  let last = "";
+  if (rec && rec.d && rec.d.length) {
+    last = rec.d[rec.d.length - 1]; const at = b ? b.dates.lastIndexOf(last) : -1;
+    if (at >= 0 && at < nb && fin(b.c[at]) && b.c[at] > 0 && Math.abs(rec.c[rec.c.length - 1] / b.c[at] - 1) > 0.01) { out.split = true; last = ""; }   // a split since the pull: fall back to the board's bars, fetch again next time
+    else { for (let t = 0; t < rec.d.length; t++) push(rec.d[t], rec.o[t], rec.h[t], rec.l[t], rec.c[t], rec.v[t]); out.long = true; }
+  }
+  for (let t = 0; t < nb; t++) if (b.dates[t] > last && fin(b.c[t]) && fin(b.h[t]) && fin(b.l[t])) push(b.dates[t], b.o[t], b.h[t], b.l[t], b.c[t], b.v[t]);
+  out.n = out.d.length; return out.n ? out : null;
+}
+// weekly bars from the daily ones; the first week (may be cut by the window) and a week still forming are left out
+function msWeekly(D){
+  const W = {d: [], o: [], h: [], l: [], c: [], v: [], n: 0}; let k0 = null;
+  for (let t = 0; t < D.n; t++) { const k = weekKey(D.d[t]);
+    if (k !== k0) { W.d.push(k); W.o.push(D.o[t]); W.h.push(D.h[t]); W.l.push(D.l[t]); W.c.push(D.c[t]); W.v.push(D.v[t]); k0 = k; }
+    else { const j = W.d.length - 1; if (D.h[t] > W.h[j]) W.h[j] = D.h[t]; if (D.l[t] < W.l[j]) W.l[j] = D.l[t]; W.c[j] = D.c[t]; W.v[j] += D.v[t]; } }
+  if (W.d.length) { const fri = addDays(W.d[W.d.length - 1], 4); if (!(D.d[D.n - 1] >= fri || msNowD() > fri)) for (const a of ["d", "o", "h", "l", "c", "v"]) W[a].pop(); }
+  for (const a of ["d", "o", "h", "l", "c", "v"]) W[a].shift();
+  W.n = W.d.length; return W;
+}
+function msHourly(sym, D){
+  const rec = MS.recs.get(sym); if (!rec || !rec.hk || !rec.hk.length || !D || !D.long) return null;
+  return {k: rec.hk, o: rec.ho, h: rec.hh, l: rec.hl, c: rec.hc, v: rec.hv, n: rec.hk.length};
+}
+
+/* ---------- one name's read → the feed cells ---------- */
+const msP = v => fin(v) ? +v.toFixed(Math.abs(v) < 1 ? 4 : 2) : "";
+function msBlock(s){
+  if (!s || !s.exact) return Array(15).fill("");
+  const pc = v => fin(v) && v > 0 ? +((s.close - v) / v * 100).toFixed(1) : "";
+  return [msTrTxt(s.tr, s.hT), s.hT === 1 ? "HH" : "LH", msP(s.pH), ["open", "cleared", "breakout failed"][s.hS],
+    s.lT === 1 ? "HL" : "LL", msP(s.pL), s.lS === 1 && s.rclLeft > 0 ? `broken, ${s.rclLeft} bar(s) left to reclaim` : ["open", "broken", "reclaimed", "reclaim failed"][s.lS],
+    s.hS === 1 ? "" : msP(s.pH + s.mg), s.lS === 0 ? msP(s.pL - s.mg) : "",
+    fin(s.pendHi) ? (s.pendHi >= s.pH ? "HH? " : "LH? ") + msP(s.pendHi) : "", fin(s.pendLo) ? (s.pendLo >= s.pL ? "HL? " : "LL? ") + msP(s.pendLo) : "",
+    msP(s.avLo), msP(s.avHi), pc(s.avLo), pc(s.avHi)];
+}
+// levels sitting together: the indicator's merge pool (key levels, AVWAPs, EMA 9 / 21, SMA 50 / 200), neighbours within 0.1 x ADR
+function msConf(s, tf){
+  if (!s || !s.exact || !fin(s.adrBar)) return "";
+  const P = [[s.pL, "Last " + (s.lT === 1 ? "HL" : "LL")], [s.pH, "Last " + (s.hT === 1 ? "HH" : "LH")], [s.lS === 2 ? s.lExt : NaN, "Undercut low"], [s.avLo, "AVWAP Low"], [s.avHi, "AVWAP High"],
+    [s.e9, "EMA 9"], [s.e21, "EMA 21"], [s.s50, "SMA 50"], [s.s200, "SMA 200"]].filter(x => fin(x[0])).sort((a, b) => a[0] - b[0]);
+  const gap = MST.merge * s.adrBar, out = []; let g = [];
+  const flush = () => { if (g.length > 1) out.push(`${g.length}x ${g.map(x => x[1]).join(" + ")} ${msP(g[0][0])}-${msP(g[g.length - 1][0])}`); g = []; };
+  for (const x of P) { if (g.length && x[0] - g[g.length - 1][0] > gap) flush(); g.push(x); }
+  flush(); return out.length ? tf + ": " + out.join(" | ") : "";
+}
+function msCalc(sym){
+  const D = msDaily(sym); if (!D) return null;
+  const d = D.n > 2 * MST.dLen ? msCore(D, MST.dLen, MST.dRcl) : null, W = msWeekly(D), w = W.n > 2 * MST.wLen ? msCore(W, MST.wLen, MST.wRcl) : null;
+  const Hb = msHourly(sym, D), h = Hb && Hb.n > 2 * MST.hLen ? msCore(Hb, MST.hLen, MST.hRcl) : null, x = msExt(D);
+  const hOk = !!(h && h.exact), dOk = !!(d && d.exact);
+  const over = x ? x.ext > MST.cap : null;
+  return {w, d, h, x, long: D.long, to: D.d[D.n - 1], hTo: hOk ? Hb.k[Hb.n - 1] : null,
+    cells: [...msBlock(w), ...msBlock(d), ...msBlock(h),
+      x ? +x.ext.toFixed(1) : "", x && dOk ? +((D.c[D.n - 1] - d.pL) / x.adr).toFixed(1) : "", over == null ? "" : !over ? "N" : x.rst ? "N (over cap, reset gap)" : "Y",
+      dOk && (d.lS === 2 || d.lS === 3) ? msP(d.lExt) : "", dOk && d.lS === 2 ? "holding" : dOk && d.lS === 3 ? "reclaim failed" : "",
+      hOk ? msP(h.e9) : "", hOk ? msP(h.e21) : "", hOk ? msConf(h, "H1") : dOk ? msConf(d, "D") : "", hOk ? msP(h.avHi) : "", hOk ? msP(h.avLo) : "",
+      hOk ? Hb.k[Hb.n - 1] : D.d[D.n - 1] + " (no hourly)"]};
+}
+function msOf(sym){
+  const key = (typeof dssKey === "function" ? dssKey() : "") + "|" + MS.gen + "|" + msNowD();
+  if (MS.cache.key !== key) { MS.cache.key = key; MS.cache.by = new Map(); }
+  if (MS.cache.by.has(sym)) return MS.cache.by.get(sym);
+  let r = null; try { r = msCalc(sym); } catch (e) { console.warn("structure read", sym, e); r = null; }
+  MS.cache.by.set(sym, r); return r;
+}
+function msCells(sym){ const r = sym && S.has && S.has.hist && HIST.nD ? msOf(sym) : null; return r ? r.cells : null; }
+// Deep Space feed: the cells ride in the feed's last FEED_EXT entry (msFeedCells there). ETF feed: its own entry, last.
+ES_FEED_EXT.push({h: MS_H, cells: sym => msCells(sym)});
+
+/* ---------- the names that get weekly + hourly (the extra Massive pull) ---------- */
+function msScope(){
+  const s = new Set(MST.idx), add = x => { if (x && typeof x === "string") s.add(x); }, safe = f => { try { f(); } catch (e) { console.warn("structure scope", e); } };
+  safe(() => { const L = s61Lists(true); for (const k of ["A-eligible", "OnDeck-L2", "OnDeck-1blocker", "OnDeck-L3"]) (L[k] || []).forEach(x => add(x.r ? x.r.sym : x.sym)); });
+  safe(() => { const p = (typeof jnSurface === "function" ? jnSurface() : S.plan) || {plan: [], deck: []}; p.plan.forEach(r => add(r.sym)); p.deck.forEach(d => add(d.r.sym)); });
+  safe(() => { LISTS.held.forEach(add); LISTS.focus.forEach(add); if (typeof MAPL !== "undefined") { MAPL.b.forEach(add); MAPL.stalk.forEach(add); } });
+  safe(() => { const R = typeof pwRun === "function" ? pwRun() : null; if (R) R.rows.forEach(o => { if (o.st === "Turning") add(o.sym); }); });
+  safe(() => { const R = typeof pegRun === "function" ? pegRun() : null; if (R) R.rows.forEach(o => add(o.sym)); });
+  safe(() => { const R = typeof esRun === "function" ? esRun() : null; if (R) R.rows.forEach(r => add(r.sym)); });
+  return [...s].filter(x => HIST.idx && HIST.idx.has(x));
+}
+
+/* ---------- storage + fetch ---------- */
+function msDb(){ return new Promise((res, rej) => { const q = indexedDB.open(MS_DB.name, MS_DB.ver); q.onupgradeneeded = () => { const db = q.result; if (!db.objectStoreNames.contains(MS_DB.store)) db.createObjectStore(MS_DB.store, {keyPath: "sym"}); }; q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); }
+async function msDbAll(){ const db = await msDb(); return new Promise((res, rej) => { const q = db.transaction(MS_DB.store, "readonly").objectStore(MS_DB.store).getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); }); }
+async function msDbPut(rec){ const db = await msDb(); return new Promise((res, rej) => { const tx = db.transaction(MS_DB.store, "readwrite"); tx.objectStore(MS_DB.store).put(rec); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+function msRestore(){
+  if (MS.restoring) return MS.restoring;
+  MS.restoring = (async () => { try { (await msDbAll()).forEach(r => { if (r && r.sym && Array.isArray(r.d) && Array.isArray(r.hk)) MS.recs.set(r.sym, r); }); if (MS.recs.size) MS.gen++; } catch (e) { console.warn("structure bars: local storage blocked", e); } })();
+  return MS.restoring;
+}
+// 30-minute bars (regular hours) → hourly bars that start 09:30, 10:30 … 15:30, the way TradingView draws them
+function msHours(res, to){
+  const out = {hk: [], ho: [], hh: [], hl: [], hc: [], hv: []}; let k0 = null;
+  for (const x of res) { if (!x || !(x.c > 0) || !(x.h > 0) || !(x.l > 0) || !fin(x.t) || !isRTH(x.t)) continue; const p = etParts(x.t); if (p.d > to) continue;
+    const slot = Math.floor((p.m - 570) / 60), sm = 570 + slot * 60, k = `${p.d} ${String(Math.floor(sm / 60)).padStart(2, "0")}:${String(sm % 60).padStart(2, "0")}`;
+    if (k !== k0) { out.hk.push(k); out.ho.push(x.o > 0 ? x.o : x.c); out.hh.push(x.h); out.hl.push(x.l); out.hc.push(x.c); out.hv.push(fin(x.v) ? x.v : 0); k0 = k; }
+    else { const j = out.hk.length - 1; if (x.h > out.hh[j]) out.hh[j] = x.h; if (x.l < out.hl[j]) out.hl[j] = x.l; out.hc[j] = x.c; out.hv[j] += fin(x.v) ? x.v : 0; } }
+  return out;
+}
+async function msFetch(sym, old){
+  const to = lastDoneSession(), P = {adjusted: "true", sort: "asc", limit: 50000}, E = encodeURIComponent(sym);
+  const rec = old ? {...old} : {sym, d: [], o: [], h: [], l: [], c: [], v: [], hk: [], ho: [], hh: [], hl: [], hc: [], hv: []};
+  if (!old) {
+    const j = await mget(`/v2/aggs/ticker/${E}/range/1/day/${addDays(to, -Math.round(365.25 * MST.years))}/${to}`, P);
+    for (const x of j.results || []) { if (!x || !(x.c > 0) || !(x.h > 0) || !(x.l > 0) || !fin(x.t)) continue; const d = etParts(x.t).d; if (rec.d.length && d <= rec.d[rec.d.length - 1]) continue;
+      rec.d.push(d); rec.o.push(x.o > 0 ? x.o : x.c); rec.h.push(x.h); rec.l.push(x.l); rec.c.push(x.c); rec.v.push(fin(x.v) ? x.v : 0); }
+  }
+  const lastH = rec.hk.length ? rec.hk[rec.hk.length - 1].slice(0, 10) : null;
+  let from = lastH ? addDays(lastH, 1) : addDays(to, -MST.hDays); const got = [];
+  while (from <= to) { const end = addDays(from, MST.chunk - 1) < to ? addDays(from, MST.chunk - 1) : to;
+    const j = await mget(`/v2/aggs/ticker/${E}/range/30/minute/${from}/${end}`, P); got.push(...(j.results || [])); from = addDays(end, 1); }
+  const hx = msHours(got, to);
+  for (const a of ["hk", "ho", "hh", "hl", "hc", "hv"]) { rec[a] = rec[a].concat(hx[a]); if (rec[a].length > MST.hKeep) rec[a] = rec[a].slice(-MST.hKeep); }
+  rec.hTo = to; rec.at = Date.now(); return rec;
+}
+// which scope names need a pull: nothing stored, a split since, or the hourly bars stop short of the last finished session
+function msTodo(){
+  if (!newsKey() || !S.snap || !S.has || !S.has.hist || !HIST.nD) return [];
+  const to = lastDoneSession(), out = [];
+  for (const s of msScope()) { const rec = MS.recs.get(s); let why = null;
+    if (!rec) why = "new"; else { const D = msDaily(s); if (D && D.split) why = "split"; else if ((rec.hTo || "") < to) why = "gap"; }
+    if (why && MS.tried.get(s) !== to + "|" + why) out.push([s, why]); }
+  return out;
+}
+async function msLoad(todo){
+  if (MS.busy || !todo.length) return; MS.busy = true; MS.errs = []; let done = 0; const to = lastDoneSession();
+  const say = () => toast(`Structure bars for the feed: ${done} of ${todo.length} names…`); say();
+  try {
+    await pool(todo, 6, async ([s, why]) => {
+      MS.tried.set(s, to + "|" + why);
+      try { const rec = await msFetch(s, why === "gap" ? MS.recs.get(s) : null); if (rec.d.length) { MS.recs.set(s, rec); try { await msDbPut(rec); } catch (e) {} } else MS.errs.push(`${s}: no bars from Massive`); }
+      catch (e) { MS.errs.push(`${s}: ${(e && e.msg) || "error"}`); if (/refused/.test((e && e.msg) || "")) throw {auth: true, msg: e.msg}; }
+    }, () => { done++; if (done % 5 === 0) say(); });
+  } catch (e) { MS.errs.push((e && e.msg) || "stopped"); }
+  finally { MS.busy = false; MS.gen++; }
+}
+// the feed buttons: when names in scope are missing or behind (and there is a Massive key), fetch first, then run the
+// board's own export unchanged. No key, nothing to fetch or a failed fetch = the export goes ahead as it always did.
+const msBtnKind = t => { const b = t && t.closest ? t.closest("#feedBothBtn, #feedBtn, [data-feed='csv'], [data-esfeed]") : null; if (!b || b.disabled) return null; return b.id === "feedBothBtn" ? "both" : b.matches("[data-esfeed]") ? "es" : "feed"; };
+document.addEventListener("click", e => {
+  let kind = null, need = false;
+  try { kind = msBtnKind(e.target); if (!kind) return; if (MS.busy) need = true; else need = !!newsKey() && !!S.snap && !!(S.has && S.has.hist) && (!MS.loaded || msTodo().length > 0); } catch (er) { console.warn("structure feed", er); return; }
+  if (!need) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (MS.busy) { toast("Still fetching the structure bars — the feed follows"); return; }
+  (async () => {
+    try { await msRestore(); MS.loaded = true; const todo = msTodo(); if (todo.length) await msLoad(todo); } catch (er) { console.warn("structure feed", er); }
+    if (MS.errs.length) toast(`Structure: ${MS.errs.length} name(s) not fetched (${MS.errs[0]}) — their weekly / hourly cells stay blank`);
+    try { kind === "both" ? feedBoth() : kind === "es" ? esFeedExport() : feedExport(); } catch (er) { console.warn("structure feed export", er); }
+  })();
+}, true);
+msRestore().then(() => { MS.loaded = true; });
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -26234,7 +26490,7 @@ html.w7.w7dock body:has(#drawer.open.tp) tr.w7cur > td{background:var(--up-soft)
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-14", n: 1, what: "New layout: the ticker panel docks beside the list on narrower screens too (1100px and up), and the open name's row is tinted and kept in view (display only)"};
+const BOARD_VER = {date: "2026-12-16", n: 1, what: "Both feeds carry the Market Structure read at the end: weekly, daily and hourly swing levels, AVWAPs, extension and levels sitting together (information columns for MAP; no list, rank or trigger changes)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
