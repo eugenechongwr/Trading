@@ -13265,6 +13265,11 @@ function vParseAlert(msg, name){
     } else if ((x = m.match(/^([A-Z0-9.\\-]+) LONG trade: (SELL ALL|SELL ⅓|TRIM) .*?entry ([\\d.,]+)/))) {
       out.kind = x[2] === "SELL ALL" ? "SELL_ALL" : x[2] === "TRIM" ? "TRIM" : "SELL_THIRD"; out.p = {sym: x[1], entry: vNum(x[3])};
     }
+    // 16 Dec 2026 — confluence tags (information only), written after the room figure on BUY / SKIPPED / GET READY:
+    // ", structure intact, support 2 (old high 41.20 + VWAP from higher low 41.05), above VWAP from the high 43.10"
+    if ((out.kind === "BUY" || out.kind === "GET_READY" || out.kind === "SKIPPED") && (x = m.match(/, structure ([a-z ]+?), support (\\d+)(?: \\(([^)]*)\\))?, (?:(above|below) VWAP from the high ([\\d.,]*\\d)|no VWAP from the high)\\s*$/))) {
+      out.p.structure = x[1]; out.p.support = parseInt(x[2], 10); out.p.supportAt = x[3] || ""; out.p.highVwap = x[4] || "none"; out.p.highVwapAt = x[5] == null ? null : vNum(x[5]);
+    }
     return out;
   }
   return out;
@@ -26077,7 +26082,7 @@ msRestore().then(() => { MS.loaded = true; });
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-16", n: 1, what: "Both feeds carry the Market Structure read at the end: weekly, daily and hourly swing levels, AVWAPs, extension and levels sitting together (information columns for MAP; no list, rank or trigger changes)"};
+const BOARD_VER = {date: "2026-12-16", n: 2, what: "Sync worker copy: the validation ledger now also stores the three Leader Pullback confluence tags written at the end of its alerts (tracking only; nothing on the board changes)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
