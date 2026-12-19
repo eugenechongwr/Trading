@@ -1338,7 +1338,7 @@ for (const m of ["setItem", "removeItem", "clear"]) { const f = Storage.prototyp
 window.addEventListener("storage", () => { store._c.clear(); store._g++; });
 // Hook points (BOARD HOOKS script, 28 Oct; moved up here 31 Oct so every section can use them — the installers that call
 // hookRun stay in BOARD HOOKS). Hooks run in the order they were added (= file order), each in its own try/catch.
-const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: [], panelBuild: [], all: [], flags: [], snap: [], tabBefore: [], drawerBlocks: [], drawerShown: [], hist: [], settings: [], cols: [], s61Card: [], watchPage: [], envLine: [], popWin: [], indexTrend: [], mapPage: []};   // 7 Nov 2026: "map" = MAP import (phase "parse" | "apply" | "html"; called in place in mapParse / mapApply / mapImpHTML — MAP · FP / FS PAPER LINES; 12 Nov 2026: + phase "check" in mapCheck — MAP v4.11 SYNC); 9 Nov 2026: "popWin" (d, view) = the chart window after every data write (end of popAfter, hookRun) — CHART WINDOW LAYOUT + DATA ONLY
+const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: [], panelBuild: [], all: [], flags: [], snap: [], tabBefore: [], drawerBlocks: [], drawerShown: [], hist: [], settings: [], cols: [], s61Card: [], watchPage: [], envLine: [], popWin: [], indexTrend: [], mapPage: [], liveQ: []};   // 7 Nov 2026: "map" = MAP import (phase "parse" | "apply" | "html"; called in place in mapParse / mapApply / mapImpHTML — MAP · FP / FS PAPER LINES; 12 Nov 2026: + phase "check" in mapCheck — MAP v4.11 SYNC); 9 Nov 2026: "popWin" (d, view) = the chart window after every data write (end of popAfter, hookRun) — CHART WINDOW LAYOUT + DATA ONLY
 // 8 Nov 2026 (TIDY-UP, structure only): in-place points that replace chains of function wrappers, run with hookEach (below):
 //   "panelBuild" (r, want) — steps of the ticker panel build, at the end of tpBuild (were 6 tpBuild wrappers)
 //   "all" (phase "before" | "after") — around the redraw in renderAll (were 8 renderAll wrappers)
@@ -1350,6 +1350,7 @@ const HOOK = {compute: [], groupDrawer: [], panel: [], tab: [], chart: [], map: 
 //   "drawerShown" (sym) — after the workspace openDrawer has built the panel (tpBuild + "panel" hooks); runs for any sym
 //   "hist" () — after the history pass in applyHist (were 4 applyHist wrappers)
 //   "settings" () — a section's own block in the Settings panel, after renderSettings (were 4 renderSettings wrappers)
+//   18 Dec 2026: "liveQ" (m) — after LIVE STREAM's lsOn has stored a "q" hand-over (m.q = [[sym, last, time, high, low, …]]); run with hookRun
 //   "cols" ({C}) — add / relabel table columns (hx.C), at the end of COLS (were 5 COLS wrappers)
 //   "s61Card" () / "watchPage" () — after the Entry Check card / the Watchlist groups are drawn (were 3 + 3 wrappers)
 //   "envLine" ({h}) — a line added to the environment strip (hx.h), at the end of envHTML (were 3 envHTML wrappers)
@@ -20482,6 +20483,7 @@ function lsOn(m){
     for (const a of m.q) LS.q.set(a[0], {p: a[1], t: a[2], h: a[3], l: a[4], v: a[5], vw: a[6], op: a[7]});
     if (m.dataMs > LS.dataMs) LS.dataMs = m.dataMs;
     LS.since = m.since || 0;
+    hookRun("liveQ", m);   // 18 Dec 2026: hook point (BOARD HOOKS) — HIGH OF DAY / LOW OF DAY HITS counts from the hand-over; display only
     lsPaintSoon();
   } else if (m.t === "st") {
     LS.st = m.s; if (m.s !== "off") { LS.msg = m.msg || ""; LS.url = m.url || ""; }
@@ -26072,6 +26074,160 @@ msRestore().then(() => { MS.loaded = true; });
 <script>
 "use strict";
 /* =====================================================================
+   HIGH OF DAY / LOW OF DAY HITS — LIVE (18 Dec 2026) — DISPLAY ONLY. On a 2-week trial (docs/trials.md).
+   Eugene, 18 Dec 2026 (chat), on a "Highs / Lows" scanner screenshot (hits per ticker, grouped by industry, a highs-vs-lows
+   bar): "Tick based updates on the new highs and new lows will this lag the board. How can we get this in. Optimised for
+   speed." → "New high of day. The hits are when the tickers hit high of day. I want this. Minute bars are fine. I only
+   want it to reflect market movements. Not to trade against it".
+   - One card on the Market page, right before "New highs / new lows" (that card = 52-week highs / lows; this one = today's
+     session). A HIT = a minute in which a stock traded above its high of the day so far (lows mirrored); at most one hit
+     per stock, per side, per minute, so names streamed every second and names streamed every minute count alike.
+   - Data: the minute bars the LIVE STREAM already delivers for every name (its "q" lane: sym, last, time, regular-session
+     high, low). Nothing is fetched, the stream's Worker is unchanged, and no extra Massive call is made. The count runs
+     in the page once per hand-over (one Map lookup per changed name); the card repaints at most every HOD_PAINT ms and
+     only while it is on screen. No stream (Live mode off, polling only, stream on another device) = the card says so.
+   - First sight of a name sets its base high / low and is never a hit. The base is the larger of the stream's high and
+     today's high in Massive's snapshot (whole-market snapshot HIST.live, else the file names' LV.snaps), so joining
+     mid-session does not turn "highest since I connected" into hits. A name seen first after 09:31 New York with no
+     snapshot high is left out until the next snapshot has it. Each new snapshot (the 30-minute full check) lifts the
+     bases again without counting. Hits made before the board connected are not known: the card says since when it counts.
+     A page reload starts the count again (nothing is stored).
+   - Shown: share of names with a new high vs a new low, then groups ranked by hits with each name's count. Switches:
+     Whole market (the same liquid universe as "New highs / new lows": price ≥ hlPx, 20-day $ volume ≥ hlDvM, needs the
+     price history) · Your file (stocks); Session · last 30 / 15 / 5 minutes. Names outside the file sit under
+     "Not in your file". A click opens the ticker panel (TradingView for names outside the file).
+   - NEVER CHANGES: S.rows, any row value, list, rank, state, group strength, size, feed column or log; MAP's call. Not a
+     Notion rule and not an entry signal — a read of what the market is doing.
+   - Hook point ADDED: "liveQ" (m) — called in place in LIVE STREAM's lsOn after a "q" hand-over is stored.
+     Hooks: "liveQ", "tab", "all". No override. Storage NEW: adrb.hodCfg ({src, win} — display memory only).
+   - Test: tools/board-hod-test.js.
+   ===================================================================== */
+const HOD_PAINT = 2000, HOD_CHIPS = 30, HOD_WINS = [[0, "Session"], [30, "30 min"], [15, "15 min"], [5, "5 min"]];
+const HOD = {key: "adrb.hodCfg", cfg: {src: "market", win: 0}, day: "", open: 0, st: new Map(), k: -1, from: -1, sH: null, sS: null, liq: null, at: -1e9, tm: 0, dirty: false, paints: 0, pk: -1};
+try { STORE_UI.add(HOD.key); const c = store.get(HOD.key, null); if (c && typeof c === "object") { if (c.src === "file" || c.src === "market") HOD.cfg.src = c.src; if (HOD_WINS.some(w => w[0] === +c.win)) HOD.cfg.win = +c.win; } } catch (e) {}
+const hodSave = () => { try { store.set(HOD.key, HOD.cfg); } catch (e) {} };
+// PURE. One stream reading for one name. st: Map sym → {h, l, ok, H: [minute], L: [minute]}; k = minute of the session
+// (0 = 09:30); sd = today's snapshot {h, l} or null. Returns 0, or 1 (new high) | 2 (new low).
+function hodStep(st, sym, h, l, k, sd){
+  if (!(h > 0) || !(l > 0)) return 0;
+  let s = st.get(sym);
+  if (!s) { st.set(sym, {h: sd && sd.h > h ? sd.h : h, l: sd && sd.l > 0 && sd.l < l ? sd.l : l, ok: !!sd || k <= 1, H: [], L: []}); return 0; }
+  let out = 0; const inS = k >= 0 && k < 390;
+  if (h > s.h) { s.h = h; if (s.ok && inS && s.H[s.H.length - 1] !== k) { s.H.push(k); out |= 1; } }
+  if (l < s.l) { s.l = l; if (s.ok && inS && s.L[s.L.length - 1] !== k) { s.L.push(k); out |= 2; } }
+  return out;
+}
+// PURE. A new snapshot: lift every base to it (never a hit) and start counting the names that had none.
+function hodReseed(st, seedOf){
+  for (const [sym, s] of st) { const sd = seedOf(sym); if (!sd) continue; if (sd.h > s.h) s.h = sd.h; if (sd.l > 0 && sd.l < s.l) s.l = sd.l; s.ok = true; }
+}
+// PURE. The card's lists. win = minutes back from minute k (0 = the whole session); inU(sym) = in the chosen universe;
+// groupOf(sym) = group name or null (not in the file). → {hi, lo: [{g, hits, names: [{sym, n}]}], nHi, nLo, hHi, hLo}
+function hodModel(st, k, win, inU, groupOf){
+  const from = win > 0 ? k - win + 1 : -Infinity, cnt = a => { if (from === -Infinity) return a.length; let n = 0; for (let i = a.length - 1; i >= 0 && a[i] >= from; i--) n++; return n; };
+  const side = key => { const m = new Map(); let names = 0, hits = 0;
+    for (const [sym, s] of st) { if (!s.ok || !s[key].length || !inU(sym)) continue; const n = cnt(s[key]); if (!n) continue;
+      const g = groupOf(sym) || "Not in your file"; let G = m.get(g); if (!G) m.set(g, G = {g, hits: 0, names: []}); G.names.push({sym, n}); G.hits += n; names++; hits += n; }
+    const L = [...m.values()]; for (const G of L) G.names.sort((a, b) => b.n - a.n || (a.sym < b.sym ? -1 : 1));
+    return {L: L.sort((a, b) => b.hits - a.hits || (a.g < b.g ? -1 : 1)), names, hits}; };
+  const H = side("H"), Lo = side("L");
+  return {hi: H.L, lo: Lo.L, nHi: H.names, nLo: Lo.names, hHi: H.hits, hLo: Lo.hits};
+}
+// today's snapshot high / low for a name (only a snapshot of the stream's own session)
+function hodSeedOf(sym){
+  const hl = typeof HIST !== "undefined" && HIST.live && HIST.live.date === HOD.day ? HIST.live.map : null, e = hl && hl.get(sym);
+  if (e && e.h > 0 && e.l > 0) return {h: e.h, l: e.l};
+  if (typeof LV !== "undefined" && LV.snaps && LV.frame && LV.frame.date === HOD.day && LV.frame.phase === "rth") { const x = LV.snaps.get(sym), d = x && x.day; if (d && d.h > 0 && d.l > 0) return {h: d.h, l: d.l}; }
+  return null;
+}
+// the "q" hand-over of the stream: a = [sym, last, time, regular-session high, low, …]
+function hodFeed(m){
+  const Q = m && m.q; if (!Q || !Q.length) return;
+  let ref = m.dataMs || 0; if (!ref) for (const a of Q) if (a[2] > ref) ref = a[2];
+  if (!ref) return;
+  if (!HOD.open || Math.abs(ref - HOD.open) > 12 * 36e5) {          // the session's 09:30 New York, worked out once per day
+    const p = etParts(ref - 1), open = Math.floor((ref - 1) / 6e4) * 6e4 - (p.m - 570) * 6e4;
+    if (p.d !== HOD.day) { if (HOD.day && p.d < HOD.day) return; HOD.st = new Map(); HOD.k = -1; HOD.from = -1; HOD.day = p.d; HOD.sH = HOD.sS = null; }
+    HOD.open = open;
+  }
+  const sH = typeof HIST !== "undefined" && HIST.live && HIST.live.date === HOD.day ? HIST.live.map : null, sS = typeof LV !== "undefined" ? LV.snaps || null : null;
+  if (sH !== HOD.sH || sS !== HOD.sS) { HOD.sH = sH; HOD.sS = sS; if (HOD.st.size) hodReseed(HOD.st, hodSeedOf); }
+  const st = HOD.st, open = HOD.open; let any = false;
+  for (const a of Q) {
+    const h = a[3], l = a[4]; if (!(h > 0) || !(l > 0)) continue;
+    const k = Math.floor((a[2] - 1 - open) / 6e4);
+    if (k > HOD.k && k < 390) HOD.k = k;
+    if (HOD.from < 0 && k >= 0) HOD.from = Math.min(k, 389);
+    if (hodStep(st, a[0], h, l, k, st.has(a[0]) ? null : hodSeedOf(a[0]))) any = true;
+  }
+  if (any || !HOD.paints || HOD.k !== HOD.pk) hodPaintSoon();
+}
+hookOn("liveQ", "hodHits", hodFeed);
+// whole-market universe: the liquid names of "New highs / new lows" (price and 20-day $ volume from the price history)
+function hodLiquid(){
+  if (typeof HIST === "undefined" || !HIST.nD || !S.has || !S.has.hist) return null;
+  const key = [HIST.nD, HIST.nS, CFG.hlDvM, CFG.hlPx].join("|"); if (HOD.liq && HOD.liq.key === key) return HOD.liq.set;
+  const nD = HIST.nD, set = new Set();
+  for (let i = 0; i < HIST.nS; i++) { const o = i * nD, c = HIST.C[o + nD - 1]; if (!isFinite(c) || c < CFG.hlPx) continue;
+    let dv = 0, dn = 0; for (let t = Math.max(0, nD - 20); t < nD; t++) { const cc = HIST.C[o + t], vv = HIST.V[o + t]; if (isFinite(cc) && isFinite(vv)) { dv += cc * vv; dn++; } }
+    if (dn && dv / dn >= CFG.hlDvM * 1e6) set.add(HIST.syms[i]); }
+  HOD.liq = {key, set}; return set;
+}
+const hodHM = k => { const m = 570 + k; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+function hodWhy(){
+  if (typeof LV === "undefined" || !LV.cfg.on) return "Turn on Live data (top bar) with your Massive key. The count runs on the minute bars the live stream delivers.";
+  if (LV.cfg.via === "poll") return "Live data is set to polling only. Switch Settings → Live data → Connection to Stream: the count needs the stream's minute bars for every name.";
+  if (typeof LS !== "undefined" && LS.st === "maxconn" || (LS.why && !lsHealthy() && /max/i.test(LS.why))) return "Massive allows one live stream per key and another board (your phone or desktop) has it. This card counts on the board that holds the stream.";
+  if (!lsHealthy()) return "Waiting for the live stream. It runs during US market hours.";
+  return "No regular-session bar yet. Counting starts at the open, 09:30 New York.";
+}
+function hodHTML(){
+  const liq = hodLiquid(), src = HOD.cfg.src === "market" && liq ? "market" : "file", win = HOD.cfg.win;
+  const stocks = new Set((S.stocks || []).map(r => r.sym)), inU = src === "market" ? s => liq.has(s) || stocks.has(s) : s => stocks.has(s);
+  const groupOf = s => { const r = stocks.has(s) ? S.rowBySym.get(s) : null; return r ? (r.group || "—") : null; };
+  const M = hodModel(HOD.st, HOD.k, win, inU, groupOf), tot = M.nHi + M.nLo, ph = tot ? M.nHi / tot : 0;
+  let nU = 0; for (const [sym, s] of HOD.st) if (s.ok && inU(sym)) nU++;
+  const seg = (id, opts, cur, dis) => `<span class="seg" id="${id}">${opts.map(([k, l]) => `<button data-k="${k}" class="${String(k) === String(cur) ? "on" : ""}"${dis && dis(k) ? ` disabled title="Load the price history first"` : ""}>${l}</button>`).join("")}</span>`;
+  const chip = (x, sd) => stocks.has(x.sym) ? `<span class="hc ${sd}" data-sym="${esc(x.sym)}" title="${esc(`${x.sym}: ${x.n} new ${sd === "hi" ? "high" : "low"}${x.n === 1 ? "" : "s"} of the day`)}">${esc(x.sym)}<b>${x.n}</b></span>`
+    : `<a class="hc ${sd} x" href="https://www.tradingview.com/chart/${CFG.tvLayout ? CFG.tvLayout + "/" : ""}?symbol=${encodeURIComponent(x.sym)}" target="_blank" rel="noopener" title="Not in your file — opens in TradingView">${esc(x.sym)}<b>${x.n}</b></a>`;
+  const col = (L, sd) => L.length ? L.map(G => `<div class="hlg" data-hodg="${esc(G.g)}"><div class="gh"><span>${esc(G.g)}</span><span class="n">${G.hits.toLocaleString()} hit${G.hits === 1 ? "" : "s"}</span></div>${G.names.slice(0, HOD_CHIPS).map(x => chip(x, sd)).join("")}${G.names.length > HOD_CHIPS ? `<span class="small dim">+${G.names.length - HOD_CHIPS} more</span>` : ""}</div>`).join("") : `<div class="empty">None${win ? ` in the last ${win} minutes` : " yet"}.</div>`;
+  const live = HOD.k >= 0, delay = typeof lvDelayTxt === "function" ? lvDelayTxt() : "";
+  const sub = live ? `${src === "market" ? `whole market · ${nU.toLocaleString()} names with $${CFG.hlDvM}M+ daily $ volume and price ≥ $${CFG.hlPx}` : `your file · ${nU} stocks`} · minute bars, ${esc(delay)} · to ${hodHM(HOD.k + 1)} New York · counting since ${hodHM(HOD.from)}${typeof lsHealthy === "function" && !lsHealthy() ? " · <b class=\"neg\">stream is off — not updating</b>" : ""}` : "today's session, from the live stream";
+  return `<div class="hd"><h2>Highs and lows of the day</h2><span class="sub">${sub}</span><span class="spacer"></span>${seg("hodSrc", [["market", "Whole market"], ["file", "Your file"]], src, k => k === "market" && !liq)}${seg("hodWin", HOD_WINS, win)}</div>
+    <div class="bd">${live ? `<div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600"><span style="color:var(--st1)" id="hodNH">New highs of day ${pct0(ph)} (${M.nHi})</span><span style="color:var(--st5)" id="hodNL">New lows of day ${tot ? pct0(1 - ph) : "0%"} (${M.nLo})</span></div>
+    <div class="hlbar"><span class="h" style="width:${tot ? ph * 100 : 50}%"></span><span class="l" style="width:${tot ? (1 - ph) * 100 : 50}%"></span></div>
+    <div class="hlcols"><div class="hlcol" data-hodcol="hi">${col(M.hi, "hi")}</div><div class="hlcol" data-hodcol="lo">${col(M.lo, "lo")}</div></div>` : `<div class="empty" id="hodWhy">${esc(hodWhy())}</div>`}
+    <div class="small dim" style="margin-top:6px">A hit = a minute in which the stock traded above its high of the day so far (lows mirrored). Number after a name = its hits${win ? ` in the last ${win} minutes` : " this session"}; groups are ranked by hits. The first minutes after the open always light up both sides. A read of what the market is doing, not an entry list — MAP makes the call.</div></div>`;
+}
+// force = a page open, a redraw or a switch (always drawn); otherwise a stream update, drawn only while the card is near the screen
+function hodPaint(force){
+  const el = $("hodCard"); if (!el || !S.snap) return;
+  if (S.ui.tab !== "market" || document.hidden || !el.offsetParent) { HOD.dirty = true; return; }
+  if (!force) { const b = el.getBoundingClientRect(); if (b.bottom < -300 || b.top > innerHeight + 300) { HOD.dirty = true; return; } }
+  const sc = [...el.querySelectorAll(".hlcol")].map(c => c.scrollTop);
+  el.innerHTML = hodHTML(); HOD.dirty = false; HOD.at = performance.now(); HOD.paints++; HOD.pk = HOD.k;
+  el.querySelectorAll(".hlcol").forEach((c, i) => { if (sc[i]) c.scrollTop = sc[i]; });
+}
+function hodPaintSoon(){
+  if (HOD.tm) return;
+  HOD.tm = setTimeout(() => { HOD.tm = 0; try { hodPaint(); } catch (e) { console.warn("highs / lows of the day", e); } }, Math.max(0, HOD_PAINT - (performance.now() - HOD.at)));
+}
+if ($("hlCard") && !$("hodCard")) {
+  $("hlCard").insertAdjacentHTML("beforebegin", `<div class="card g1" id="hodCard"></div>`);
+  $("hodCard").addEventListener("click", e => {
+    const b = e.target.closest("#hodSrc button, #hodWin button");
+    if (b) { if (b.disabled) return; if (b.parentElement.id === "hodSrc") HOD.cfg.src = b.dataset.k; else HOD.cfg.win = +b.dataset.k; hodSave(); hodPaint(true); return; }
+    const c = e.target.closest(".hc[data-sym]"); if (c) openDrawer(c.dataset.sym);
+  });
+  addEventListener("scroll", () => { if (HOD.dirty && S.snap && S.ui && S.ui.tab === "market") hodPaintSoon(); }, {passive: true});
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && HOD.dirty) hodPaintSoon(); });
+}
+hookOn("tab", "hodHits", t => { if (t === "market" && S.snap) hodPaint(true); });
+hookOn("all", "hodHits", ph => { if (ph === "after" && S.snap && S.ui.tab === "market") hodPaint(true); });
+</script>
+<script>
+"use strict";
+/* =====================================================================
    BOARD VERSION LABEL (10 Nov 2026) — display only. On a 2-week trial (docs/trials.md).
    Eugene, 10 Nov 2026: "how do i know whether the board is the latest update" → "yes add the version label".
    - BOARD_VER = {date, n, what}: bumped in EVERY change to index.html (tools/board-version-test.js fails when index.html
@@ -26082,7 +26238,7 @@ msRestore().then(() => { MS.loaded = true; });
    - Never changes any number, list, feed column, storage key or setting. Storage: none. Hooks: "settings"; the chip is
      inserted once at load. No override.
    ===================================================================== */
-const BOARD_VER = {date: "2026-12-16", n: 2, what: "Sync worker copy: the validation ledger now also stores the three Leader Pullback confluence tags written at the end of its alerts (tracking only; nothing on the board changes)"};
+const BOARD_VER = {date: "2026-12-18", n: 1, what: "New card on Market: Highs and lows of the day — live count of new session highs and lows per stock and group from the stream's minute bars (display only)"};
 const boardVerTxt = () => `v${BOARD_VER.date}.${BOARD_VER.n}`;
 (function verChip(){
   try {
